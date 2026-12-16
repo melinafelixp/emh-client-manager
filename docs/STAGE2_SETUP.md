@@ -34,7 +34,7 @@ Everything here only affects the TEST project and a TEST copy of the directory. 
    - Map the fields:
      - Client Code
      - Agency, with the same Agency option map as above
-     - Client Status, with option map `{"pending_verification":"<gid>","active":"<gid>","inactive":"<gid>"}`. The duplicated field may have new option IDs; they are listed under the dropdown after you save.
+     - Client Status, with option map `{"pending_verification":"1221596426837778","active":"1221596426837779","inactive":"1221596426837780"}`. This is a global field, so the duplicate keeps the same option IDs.
      - Industry, Automotive Tier, Client Website, Client Street Address, Client City, Client State, OEM, Sales Rep, Client Date Added
    - Click **Validate configuration**, then **Approve configuration**.
 5. Back on **TEST | Client Intake Automation:** click **Validate configuration**, then **Approve configuration**, then **Enable automation**.
