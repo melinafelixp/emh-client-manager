@@ -7,7 +7,9 @@ export async function proxy(request: NextRequest) {
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) return NextResponse.next();
 
   let response = NextResponse.next({ request });
-  const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
+  let supabase;
+  try {
+    supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
     cookies: {
       getAll: () => request.cookies.getAll(),
       setAll: (list) => {
@@ -17,7 +19,16 @@ export async function proxy(request: NextRequest) {
       },
     },
   });
-  const { data } = await supabase.auth.getUser();
+  } catch (e) {
+    console.error("proxy: invalid Supabase settings:", e instanceof Error ? e.message : e);
+    return NextResponse.redirect(new URL("/api/health", request.url));
+  }
+  let data: { user: unknown } = { user: null };
+  try {
+    data = (await supabase.auth.getUser()).data;
+  } catch (e) {
+    console.error("proxy: Supabase auth check failed:", e instanceof Error ? e.message : e);
+  }
   if (!data.user && !request.nextUrl.pathname.startsWith("/login")) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
@@ -28,5 +39,5 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   // Machine endpoints authenticate themselves (webhook signature, cron secret).
-  matcher: ["/((?!api/asana/webhook|api/cron|_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!api/asana/webhook|api/cron|api/health|_next/static|_next/image|favicon.ico).*)"],
 };

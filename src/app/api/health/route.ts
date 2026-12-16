@@ -4,7 +4,24 @@ import { q1 } from "@/lib/db/pool";
 export const dynamic = "force-dynamic";
 
 /** Unauthenticated liveness check for uptime monitors. Returns counts only, no client data. */
+/** Shape checks on configuration. Reports true/false only, never values. */
+function configChecks() {
+  const e = process.env;
+  const db = e.DATABASE_URL ?? "";
+  return {
+    DATABASE_URL_set: !!db,
+    DATABASE_URL_looks_like_postgres: /^postgres(ql)?:\/\//.test(db),
+    DATABASE_URL_password_filled_in: !!db && !/\[YOUR-PASSWORD\]/i.test(db),
+    SUPABASE_URL_looks_right: /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(e.NEXT_PUBLIC_SUPABASE_URL ?? ""),
+    SUPABASE_ANON_KEY_set: (e.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "").length > 20,
+    ASANA_ACCESS_TOKEN_set: !!e.ASANA_ACCESS_TOKEN,
+    ASANA_WRITE_MODE: ["off", "test_only", "production"].includes(e.ASANA_WRITE_MODE ?? "off") ? (e.ASANA_WRITE_MODE ?? "off (default)") : "INVALID",
+    CRON_SECRET_set: (e.CRON_SECRET ?? "").length >= 16,
+  };
+}
+
 export async function GET() {
+  const config = configChecks();
   try {
     const r = await q1<{ failed: number; oldest_queued_minutes: number | null; last_poll_minutes: number | null }>(
       `select (select count(*) from processing_jobs where status in ('failed','dead'))::int as failed,
@@ -12,7 +29,7 @@ export async function GET() {
               (select extract(epoch from now() - max(finished_at)) / 60 from sync_runs where kind = 'poll_projects')::int as last_poll_minutes`,
     );
     const healthy = (r?.oldest_queued_minutes ?? 0) < 15 && (r?.last_poll_minutes ?? 0) < 20;
-    return NextResponse.json({ ok: healthy, ...r }, { status: healthy ? 200 : 503 });
+    return NextResponse.json({ ok: healthy, ...r, config }, { status: healthy ? 200 : 503 });
   } catch (e) {
     // Error codes only (never messages), so nothing sensitive is exposed.
     const err = e as { code?: string };
@@ -27,6 +44,6 @@ export async function GET() {
       XX000: "pooler rejected the user (the user should look like postgres.<project-ref>)",
     };
     const code = err.code ?? (process.env.DATABASE_URL ? "unknown" : "DATABASE_URL missing");
-    return NextResponse.json({ ok: false, error: "database unavailable", code, hint: hints[code] ?? null }, { status: 503 });
+    return NextResponse.json({ ok: false, error: "database unavailable", code, hint: hints[code] ?? null, config }, { status: 503 });
   }
 }
