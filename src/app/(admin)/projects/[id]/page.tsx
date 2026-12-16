@@ -84,7 +84,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           <tbody>
             {roles.map(([role, label, type]) => {
               const m = byRole.get(role);
-              const candidates = fields.filter((f) => projectFieldSet.has(f.field_gid) && f.resource_subtype === type);
+              const candidates = fields.filter((f) => (projectFieldSet.size === 0 ? f.field_gid === m?.field_gid : projectFieldSet.has(f.field_gid)) && f.resource_subtype === type);
               const mappedField = fields.find((f) => f.field_gid === m?.field_gid);
               return (
                 <tr key={role}>
