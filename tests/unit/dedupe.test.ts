@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanClientName, extractDomain, normalizeState } from "@/lib/dedupe/normalize";
-import { isConfirmedExisting, scoreMatch } from "@/lib/dedupe/match";
+import { isConfirmedExisting, scoreMatch, THRESHOLDS } from "@/lib/dedupe/match";
 import { clusterIdentities, relatedGroupPairs } from "@/lib/dedupe/cluster";
 
 describe("cleanClientName", () => {
@@ -95,5 +95,22 @@ describe("typos and exact matches", () => {
   });
   it("scores an exact normalized match as strong", () => {
     expect(scoreMatch({ name: "Sample Kia" }, { name: "SAMPLE KIA" }).band).toBe("strong");
+  });
+});
+
+describe("typo safety net (Stage 2 finding)", () => {
+  it("treats a one-letter website typo as nearly identical, not a conflict", () => {
+    const m = scoreMatch({ name: "Riverbend Kai", domain: "riverbendkai.com", city: "Austin", state: "TX" }, { name: "Riverbend Kia", domain: "riverbendkia.com", city: "Austin", state: "Texas" });
+    expect(m.conflicts).toEqual([]);
+    expect(m.score).toBeGreaterThanOrEqual(THRESHOLDS.possible);
+    expect(isConfirmedExisting(m, true)).toBe(false);
+  });
+  it("still sends a near-identical name in the same city to review when websites truly differ", () => {
+    const m = scoreMatch({ name: "Riverbend Kai", domain: "totallydifferent.com", city: "Austin", state: "TX" }, { name: "Riverbend Kia", domain: "riverbendkia.com", city: "Austin", state: "TX" });
+    expect(m.score).toBeGreaterThanOrEqual(THRESHOLDS.possible);
+  });
+  it("does not apply the safety net across states", () => {
+    const m = scoreMatch({ name: "Riverbend Kai", city: "Austin", state: "TX" }, { name: "Riverbend Kia", city: "Tulsa", state: "OK" });
+    expect(m.score).toBeLessThan(THRESHOLDS.possible);
   });
 });

@@ -143,7 +143,10 @@ export function scoreMatch(a: ClientSignal, b: ClientSignal): MatchResult {
   if (a.domain && b.domain) {
     if (a.domain === b.domain) add("domain_match", `Same website (${a.domain})`, 30);
     else if (a.domain.split(".").slice(-2).join(".") === b.domain.split(".").slice(-2).join(".")) add("domain_related", "Websites share a root domain", 10);
-    else {
+    else if (levenshtein(a.domain.split(".")[0], b.domain.split(".")[0]) <= 2) {
+      // e.g. riverbendkai-test.com vs riverbendkia-test.com: almost always a typo, not a different business.
+      add("domain_similar", `Websites are nearly identical, possibly a typo (${a.domain} vs ${b.domain})`, 10);
+    } else {
       add("domain_conflict", `Different websites (${a.domain} vs ${b.domain})`, -30);
       conflicts.push("different_website");
     }
@@ -175,7 +178,14 @@ export function scoreMatch(a: ClientSignal, b: ClientSignal): MatchResult {
 
   const raw = reasons.reduce((s, r) => s + r.points, 0);
   // Name evidence is required: website/location alone never produce a strong match.
-  const score = Math.max(0, Math.min(100, n.sim < 0.65 ? Math.min(raw, 40) : raw + (n.exact ? 10 : 0)));
+  let score = Math.max(0, Math.min(100, n.sim < 0.65 ? Math.min(raw, 40) : raw + (n.exact ? 10 : 0)));
+  // Safety net: a near-identical name in the same area always goes to a human, even if the websites differ.
+  // A wrong "review this" costs a click; a missed duplicate creates a second permanent code.
+  const locationConflict = conflicts.includes("different_state") || conflicts.includes("different_city") || conflicts.includes("different_brand");
+  if (n.sim >= 0.9 && !locationConflict && score < THRESHOLDS.possible) {
+    add("near_identical_name", "Near-identical name with no location or brand conflict: review to be safe", 0);
+    score = THRESHOLDS.possible;
+  }
   const band = score >= THRESHOLDS.strong && !conflicts.length ? "strong" : score >= THRESHOLDS.likely ? "likely" : score >= THRESHOLDS.possible ? "possible" : "weak";
   return { score, band, reasons, conflicts };
 }
