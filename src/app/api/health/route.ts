@@ -51,7 +51,7 @@ export async function GET() {
     return NextResponse.json({ ok: healthy, ...r, config }, { status: healthy ? 200 : 503 });
   } catch (e) {
     // Error codes only (never messages), so nothing sensitive is exposed.
-    const err = e as { code?: string };
+    const err = e as { code?: string; message?: string };
     const hints: Record<string, string> = {
       "28P01": "database password rejected (check DATABASE_URL)",
       "42P01": "tables missing (run supabase/migrations/0001_init.sql in the Supabase SQL editor)",
@@ -63,6 +63,8 @@ export async function GET() {
       XX000: "pooler rejected the user (the user should look like postgres.<project-ref>)",
     };
     const code = err.code ?? (process.env.DATABASE_URL ? "unknown" : "DATABASE_URL missing");
-    return NextResponse.json({ ok: false, error: "database unavailable", code, hint: hints[code] ?? null, config }, { status: 503 });
+    return NextResponse.json({ ok: false, error: "database unavailable", code, hint: hints[code] ?? null,
+      // Pooler (XX000) messages are generic, e.g. "Tenant or user not found"; strip anything URL-like just in case.
+      detail: code === "XX000" ? (err.message ?? "").replace(/\S*[@:/]\S*/g, "[..]").slice(0, 120) : undefined, config }, { status: 503 });
   }
 }
