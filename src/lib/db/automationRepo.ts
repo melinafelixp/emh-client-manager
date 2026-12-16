@@ -116,6 +116,9 @@ export class PgAutomationRepo implements AutomationRepo {
       );
     }
     if (!row) throw new Error("Could not create or find the pending registration");
+    if (!row.inserted && i.suggestions.length) {
+      await q("update client_registrations set match_suggestions = $2 where id = $1", [row.id, JSON.stringify(i.suggestions)], this.db);
+    }
     await q(`insert into registration_tasks (registration_id, task_gid, project_gid) values ($1,$2,$3) on conflict (task_gid) do nothing`, [row.id, i.taskGid, i.projectGid], this.db);
     return { registrationId: row.id, created: row.inserted };
   }
@@ -134,7 +137,11 @@ export class PgAutomationRepo implements AutomationRepo {
   async openReview(r: ReviewRequest) {
     await q(
       `insert into review_items (kind, title, dedupe_key, payload, task_gid, relationship_id, registration_id)
-       values ($1,$2,$3,$4,$5,$6,$7) on conflict (dedupe_key) where status = 'open' do nothing`,
+       values ($1,$2,$3,$4,$5,$6,$7)
+       on conflict (dedupe_key) where status = 'open'
+       -- Re-processing can learn more (e.g. a possible duplicate): keep the open card current.
+       do update set kind = excluded.kind, title = excluded.title, payload = excluded.payload
+       where (review_items.kind, review_items.title, review_items.payload) is distinct from (excluded.kind, excluded.title, excluded.payload)`,
       [r.kind, r.title, r.dedupeKey, JSON.stringify(r.payload), r.taskGid ?? null, r.relationshipId ?? null, r.registrationId ?? null],
       this.db,
     );
