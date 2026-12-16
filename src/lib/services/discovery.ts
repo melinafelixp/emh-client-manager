@@ -1,3 +1,4 @@
+import { ensureSchema } from "@/lib/db/ensureSchema";
 import { AsanaClient } from "@/lib/asana/client";
 import { discoverWorkspace, type DiscoveryReport } from "@/lib/asana/discovery";
 import { scanProjects, type ScanCursor } from "@/lib/asana/history";
@@ -49,6 +50,8 @@ export async function cacheProjectFields(projectGid: string) {
       [f.gid, f.name, f.resource_subtype, f.is_global_to_workspace ?? null, JSON.stringify(f.enum_options ?? [])],
     );
   }
+  await ensureSchema();
+  await q("update asana_projects set field_gids = $2 where project_gid = $1", [projectGid, settings.map((s) => s.custom_field.gid)]);
   return settings.map((s) => s.custom_field);
 }
 

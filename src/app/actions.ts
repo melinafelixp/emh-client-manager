@@ -4,12 +4,14 @@ import { revalidatePath } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { headers } from "next/headers";
 import { recordError } from "@/lib/errors/record";
+import { ensureSchema } from "@/lib/db/ensureSchema";
+import { ROLE_LABELS, ROLE_TYPES } from "@/lib/fieldRoles";
 import { requireUser } from "@/lib/auth";
 import { q, q1, tx } from "@/lib/db/pool";
 import { writeAudit } from "@/lib/db/audit";
 import { enqueue, retryJob } from "@/lib/db/queue";
 import { getSettings, setSetting, type AppSettings } from "@/lib/db/settings";
-import { addAlias, createClient, decideRegistration, renameClient, setClientStatus } from "@/lib/services/clients";
+import { addAlias, createClient, setDealerGroup, decideRegistration, renameClient, setClientStatus } from "@/lib/services/clients";
 import { buildCandidateGroups, cacheProjectFields, refreshWorkspaceCatalogue, startScan } from "@/lib/services/discovery";
 import { isNewClientOptionLabel } from "@/lib/naming";
 import { WRITE_MODES, type WriteMode } from "@/lib/env";
@@ -152,6 +154,23 @@ async function addUserImpl(fd: FormData) {
 }
 
 // ---------------------------------------------------------------- jobs
+async function retryAllFailedImpl() {
+  const u = await requireUser("admin");
+  const jobs = await q<{ id: number; dedupe_key: string }>(
+    "update processing_jobs set status = 'queued', attempts = 0, run_after = now(), last_error = null where status in ('failed','dead') returning id, dedupe_key",
+  );
+  if (jobs.length) {
+    await q(
+      "update review_items set status = 'resolved', resolved_by = $2, resolved_at = now(), resolution = $3 where status = 'open' and kind = 'automation_failure' and dedupe_key = any($1)",
+      [jobs.map((j) => `job-failure:${j.dedupe_key}`), u.id, JSON.stringify({ note: "Retried after a configuration fix" })],
+    );
+  }
+  await writeAudit({ actorType: "user", actorId: u.id, action: "job.retry_all", after: { count: jobs.length } });
+  revalidatePath("/activity");
+  revalidatePath("/review");
+  return jobs.length ? `${jobs.length} failed job(s) queued again. They run within about a minute.` : "There were no failed jobs to retry.";
+}
+
 async function retryJobActionImpl(fd: FormData) {
   const u = await requireUser("admin");
   await retryJob(Number(s(fd, "id")));
@@ -228,11 +247,21 @@ async function saveMappingImpl(fd: FormData) {
     } else {
       const f = await q1<{ name: string; resource_subtype: string }>("select name, resource_subtype from asana_custom_fields where field_gid = $1", [gid], db);
       if (!f) throw new Error("That Asana field isn't loaded yet. Click \"Load fields from Asana\" at the top of this page, then save again. Nothing was saved.");
+      await ensureSchema();
+      const proj = await q1<{ field_gids: string[] | null }>("select field_gids from asana_projects where id = $1", [id], db);
+      if (!proj?.field_gids?.length) throw new Error("Click \"Load fields from Asana\" at the top of this page first, then save again. Nothing was saved.");
+      if (!proj.field_gids.includes(gid)) throw new Error(`"${f.name}" is not a field on this Asana project. Pick a field from this project. Nothing was saved.`);
+      const want = ROLE_TYPES[role];
+      if (want && f.resource_subtype !== want) throw new Error(`${ROLE_LABELS[role] ?? role} needs a ${want} field, but "${f.name}" is ${f.resource_subtype}. Nothing was saved.`);
       savedName = f.name;
       let optionMap: Record<string, string> = {};
       const raw = s(fd, "option_map");
       if (raw) {
         optionMap = parseOptionMap(raw);
+        const opts = await q1<{ enum_options: { gid: string; name: string }[] }>("select enum_options from asana_custom_fields where field_gid = $1", [gid], db);
+        const valid = new Set((opts?.enum_options ?? []).map((o) => o.gid));
+        const bad = Object.entries(optionMap).filter(([, v]) => !valid.has(v));
+        if (bad.length) throw new Error(`These IDs are not options of the chosen field: ${bad.map(([k, v]) => `${k}=${v}`).join(", ")}. Check the "Options:" list under the row. Nothing was saved.`);
       }
       await q(
         `insert into asana_field_mappings (project_id, role, field_gid, field_name, resource_subtype, option_map) values ($1,$2,$3,$4,$5,$6)
@@ -281,6 +310,27 @@ async function validateProjectImpl(fd: FormData) {
   } else {
     for (const r of ["directory_client_code", "directory_status", "directory_agency"]) if (!by[r]) problems.push(`Map the ${r.replace(/_/g, " ")} field`);
   }
+  // Re-read the project's fields from Asana (read-only) and check every mapping against them.
+  let live: { gid: string; name: string; resource_subtype: string; enum_options?: { gid: string }[] }[] = [];
+  try {
+    live = await cacheProjectFields(p.project_gid);
+  } catch (e) {
+    problems.push(`Could not read this project's fields from Asana: ${(e as Error).message}`);
+  }
+  if (live.length) {
+    const byGid = new Map(live.map((f) => [f.gid, f]));
+    for (const m of maps) {
+      const label = ROLE_LABELS[m.role] ?? m.role;
+      const f = byGid.get(m.field_gid);
+      if (!f) { problems.push(`${label} is mapped to a field that is not on this Asana project`); continue; }
+      const want = ROLE_TYPES[m.role];
+      if (want && f.resource_subtype !== want) problems.push(`${label} needs a ${want} field, but "${f.name}" is ${f.resource_subtype}`);
+      const opts = new Set((f.enum_options ?? []).map((o) => o.gid));
+      for (const [k, v] of Object.entries(m.option_map ?? {})) if (!opts.has(v)) problems.push(`${label}: option ID for "${k}" (${v}) is not an option of "${f.name}"`);
+    }
+  }
+  if (p.role === "client_directory" && by.directory_status) for (const k of ["pending_verification", "active", "inactive"]) if (!by.directory_status.option_map?.[k]) problems.push(`Client Status option map is missing "${k}"`);
+  if (p.role === "client_directory" && by.directory_agency && !Object.keys(by.directory_agency.option_map ?? {}).length) problems.push("Agency option map is empty");
   const ok = problems.length === 0;
   await q("update asana_projects set config_validated_at = case when $2 then now() else null end where id = $1", [id, ok]);
   await writeAudit({ actorType: "user", actorId: u.id, action: "project.validated", entityType: "asana_project", entityId: id, outcome: ok ? "ok" : "error", after: { problems } });
@@ -506,6 +556,7 @@ async function clientActionImpl(fd: FormData) {
   if (op === "rename") await renameClient(id, s(fd, "name"), u.id);
   else if (op === "status") await setClientStatus(id, s(fd, "status") as "active" | "inactive" | "pending_verification", u.id);
   else if (op === "alias") await addAlias(id, s(fd, "alias"), u.id);
+  else if (op === "group") await setDealerGroup(id, s(fd, "group"), u.id);
   else if (op === "resync") {
     await enqueue("sync_directory", `sync_directory:${id}`, { payload: { relationshipId: id } });
     await enqueue("sync_dropdown", `sync_dropdown:${id}`, { payload: { relationshipId: id } });
@@ -515,7 +566,11 @@ async function clientActionImpl(fd: FormData) {
 
 async function createTestClientImpl(fd: FormData) {
   const u = await requireUser("admin");
-  const rel = await createClient({ agencyPrefix: s(fd, "agency"), environment: "test", officialName: s(fd, "name"), entity: { name: s(fd, "name"), websiteDomain: s(fd, "website") || null, city: s(fd, "city") || null, state: s(fd, "state") || null } }, u.id);
+  const rel = await tx(async (db) => {
+    const r = await createClient({ agencyPrefix: s(fd, "agency"), environment: "test", officialName: s(fd, "name"), entity: { name: s(fd, "name"), websiteDomain: s(fd, "website") || null, street: s(fd, "street") || null, city: s(fd, "city") || null, state: s(fd, "state") || null } }, u.id, db);
+    if (s(fd, "group")) await setDealerGroup(r.id, s(fd, "group"), u.id, db);
+    return r;
+  });
   redirect(`/clients/${rel.id}`);
 }
 
@@ -631,4 +686,7 @@ export async function createTestClient(fd: FormData) {
 }
 export async function registerWebhook(fd: FormData) {
   await guard(() => registerWebhookImpl(fd));
+}
+export async function retryAllFailed() {
+  await guard(() => retryAllFailedImpl());
 }

@@ -158,3 +158,24 @@ export async function decideRegistration(
     return { status, relationshipId };
   });
 }
+
+/** Finds (or creates) the dealer group by name and attaches this client's business to it. Empty name removes it. */
+export async function setDealerGroup(relationshipId: string, groupName: string, userId: string, c?: PoolClient) {
+  const run = async (db: PoolClient) => {
+    const rel = await q1<{ entity_id: string }>("select entity_id from client_relationships where id = $1", [relationshipId], db);
+    if (!rel) throw new Error("Client not found");
+    const name = groupName.trim();
+    let groupId: string | null = null;
+    if (name) {
+      const found = await q1<{ id: string }>("select id from business_entities where kind = 'dealer_group' and lower(name) = lower($1) limit 1", [name], db);
+      groupId = found?.id ?? (await q1<{ id: string }>("insert into business_entities (kind, name) values ('dealer_group', $1) returning id", [name], db))!.id;
+      if (groupId === rel.entity_id) throw new Error("A business cannot be its own dealer group");
+    }
+    await q("update business_entities set parent_entity_id = $2 where id = $1", [rel.entity_id, groupId], db);
+    await writeAudit({ actorType: "user", actorId: userId, action: "client.dealer_group_set", entityType: "client_relationship", entityId: relationshipId, after: { dealerGroup: name || null } }, db);
+    // Every agency relationship of this business shows the group in the directory.
+    const rels = await q<{ id: string }>("select id from client_relationships where entity_id = $1", [rel.entity_id], db);
+    for (const r of rels) await enqueue("sync_directory", `sync_directory:${r.id}`, { payload: { relationshipId: r.id } }, db);
+  };
+  return c ? run(c) : tx(run);
+}

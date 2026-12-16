@@ -1,3 +1,4 @@
+import { ensureSchema } from "@/lib/db/ensureSchema";
 import "server-only";
 import { q, q1 } from "./pool";
 
@@ -124,6 +125,7 @@ export async function listProjects() {
 }
 
 export async function projectDetail(id: string) {
+  await ensureSchema();
   const p = await q1<Record<string, unknown> & { project_gid: string; eligibility: Record<string, unknown> }>("select p.*, a.code_prefix as prefix from asana_projects p left join agencies a on a.id = p.agency_id where p.id = $1", [id]);
   if (!p) return null;
   const mappings = await q<{ role: string; field_gid: string; field_name: string | null; resource_subtype: string | null; option_map: Record<string, string> }>("select role, field_gid, field_name, resource_subtype, option_map from asana_field_mappings where project_id = $1", [id]);

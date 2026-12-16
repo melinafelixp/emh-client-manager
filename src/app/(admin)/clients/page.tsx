@@ -50,8 +50,10 @@ export default async function Clients({ searchParams }: { searchParams: Promise<
             <label className="field">Agency<select name="agency">{ags.map((a) => <option key={a.code_prefix} value={a.code_prefix}>{a.code_prefix} - {a.name}</option>)}</select></label>
             <label className="field">Name<input type="text" name="name" required placeholder="Example Kia" /></label>
             <label className="field">Website<input type="text" name="website" placeholder="examplekia.com" /></label>
+            <label className="field">Street address<input type="text" name="street" /></label>
             <label className="field">City<input type="text" name="city" /></label>
             <label className="field">State<input type="text" name="state" /></label>
+            <label className="field">Dealer group (optional)<input type="text" name="group" placeholder="Example Auto Group" /></label>
             <div className="row" style={{ alignSelf: "end" }}><button className="btn primary">Create test client</button></div>
           </form>
         </div>

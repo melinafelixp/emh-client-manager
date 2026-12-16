@@ -1,7 +1,7 @@
 import { listActivity } from "@/lib/db/queries";
 import { Badge, Empty, Json, PageHeader, TaskLink, When } from "@/components/ui";
 import { can, currentUser } from "@/lib/auth";
-import { reprocessTask, retryJobAction } from "@/app/actions";
+import { reprocessTask, retryJobAction, retryAllFailed } from "@/app/actions";
 
 export default async function Activity({ searchParams }: { searchParams: Promise<{ outcome?: string; task?: string }> }) {
   const sp = await searchParams;
@@ -9,7 +9,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
   const admin = can(user, "admin");
   return (
     <>
-      <PageHeader title="Automation Activity" sub="Every change the system makes, with before and after values." />
+      <PageHeader title="Automation Activity" sub="Every change the system makes, with before and after values." actions={can(user, "admin") ? <form action={retryAllFailed}><button className="btn small">Retry all failed jobs</button></form> : undefined} />
       <div className="grid c2">
         <div className="card">
           <h2>Queue</h2>

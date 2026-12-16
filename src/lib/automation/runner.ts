@@ -193,8 +193,10 @@ export async function syncDropdown(relationshipId: string, client: AsanaClient) 
 // ---------------------------------------------------------------------------
 /** Test clients sync to a test directory project, production clients to the production one. Never mixed. */
 async function directoryConfig(environment: string) {
-  const [cfg] = (await q<{ id: string }>("select id from asana_projects where role = 'client_directory' and environment = $1 and approved_at is not null limit 1", [environment]));
+  const [cfg] = (await q<{ id: string; validated: boolean }>("select id, config_validated_at is not null as validated from asana_projects where role = 'client_directory' and environment = $1 and approved_at is not null limit 1", [environment]));
   if (!cfg) return null;
+  // A mapping changed since the last Validate: wait (the job retries) instead of writing with an unchecked mapping.
+  if (!cfg.validated) throw new Error(`The ${environment} directory mappings changed and need "Validate configuration" before records can sync`);
   const [full] = await loadProjectConfigs(getPool(), (await q<{ project_gid: string }>("select project_gid from asana_projects where id = $1", [cfg.id])).map((r) => r.project_gid));
   const maps = await q<{ role: string; field_gid: string; option_map: Record<string, string> }>("select role, field_gid, option_map from asana_field_mappings where project_id = $1", [cfg.id]);
   return { projectGid: full.projectGid, maps: Object.fromEntries(maps.map((m) => [m.role, m])) as Record<string, { field_gid: string; option_map: Record<string, string> }> };
@@ -207,9 +209,10 @@ export async function syncDirectory(relationshipId: string, client: AsanaClient)
   if (!env) throw new Error(`Client ${relationshipId} not found`);
   const dir = await directoryConfig(env.environment);
   if (!dir) return { skipped: `No approved ${env.environment} directory project configured` };
-  const r = await q1<{ id: string; code: string; name: string; status: keyof typeof STATUS_KEY; prefix: string; date_added: string; website: string | null; street: string | null; city: string | null; state: string | null; sales_rep: string | null; aliases: string | null; task_gid: string | null; last_pushed_hash: string | null; snapshot: Record<string, string | null> | null }>(
+  const r = await q1<{ id: string; code: string; name: string; status: keyof typeof STATUS_KEY; prefix: string; date_added: string; website: string | null; street: string | null; city: string | null; state: string | null; dealer_group: string | null; sales_rep: string | null; aliases: string | null; task_gid: string | null; last_pushed_hash: string | null; snapshot: Record<string, string | null> | null }>(
     `select r.id, r.client_code as code, r.official_name as name, r.status, a.code_prefix as prefix, to_char(r.date_added, 'YYYY-MM-DD') as date_added,
             e.website_domain as website, e.street, e.city, e.state, r.sales_rep_asana_gid as sales_rep,
+            (select g.name from business_entities g where g.id = e.parent_entity_id) as dealer_group,
             (select string_agg(alias, '; ' order by alias) from client_aliases al where al.entity_id = r.entity_id and al.alias <> r.official_name) as aliases,
             d.task_gid, d.last_pushed_hash, d.last_remote_snapshot as snapshot
        from client_relationships r join agencies a on a.id = r.agency_id join business_entities e on e.id = r.entity_id
@@ -228,6 +231,7 @@ export async function syncDirectory(relationshipId: string, client: AsanaClient)
   setText("directory_street", r.street);
   setText("directory_city", r.city);
   setText("directory_state", r.state);
+  setText("directory_dealer_group", r.dealer_group);
   setText("directory_aliases", r.aliases);
   if (m.directory_date_added) fields[m.directory_date_added.field_gid] = { date: r.date_added };
   if (m.directory_sales_rep && r.sales_rep) fields[m.directory_sales_rep.field_gid] = [r.sales_rep];

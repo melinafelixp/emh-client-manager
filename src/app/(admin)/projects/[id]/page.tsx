@@ -2,29 +2,9 @@ import { notFound } from "next/navigation";
 import { agencies, cachedFields, projectDetail } from "@/lib/db/queries";
 import { Badge, PageHeader, When } from "@/components/ui";
 import { can, currentUser } from "@/lib/auth";
+import { DIRECTORY_ROLES, INTAKE_ROLES } from "@/lib/fieldRoles";
 import { approveProject, loadProjectFields, registerWebhook, saveMapping, saveProject, setAutomation, validateProject } from "@/app/actions";
 
-const INTAKE_ROLES: [string, string, string][] = [
-  ["client_selection", "Client Selection (agency dropdown)", "enum"],
-  ["campaign_month", "Campaign Month", "date"],
-  ["client_code", "Client Code", "text"],
-  ["official_client_name", "Official Client Name", "text"],
-  ["agency", "Agency", "enum"],
-  ["client_verification", "Client Verification", "enum"],
-  ["client_record", "Client Record (reference, optional)", "reference"],
-  ["new_client_name", "New Client Name", "text"],
-  ["new_client_website", "New Client Website", "text"],
-  ["new_client_city", "New Client City", "text"],
-  ["new_client_state", "New Client State", "text"],
-  ["product", "Product / campaign type (optional suffix)", "enum"],
-];
-const DIRECTORY_ROLES: [string, string, string][] = [
-  ["directory_client_code", "Client Code", "text"], ["directory_agency", "Agency", "enum"], ["directory_status", "Client Status", "enum"],
-  ["directory_industry", "Industry", "enum"], ["directory_tier", "Automotive Tier", "enum"], ["directory_website", "Client Website", "text"],
-  ["directory_street", "Client Street Address", "text"], ["directory_city", "Client City", "text"], ["directory_state", "Client State", "text"],
-  ["directory_dealer_group", "Dealer Group", "text"], ["directory_oem", "OEM", "enum"], ["directory_sales_rep", "Sales Representative", "people"],
-  ["directory_aliases", "Client Aliases", "text"], ["directory_date_added", "Client Date Added", "date"],
-];
 const OPTION_HINT: Record<string, string> = {
   client_verification: '{"pending_verification":"<gid>","verified":"<gid>","potential_duplicate":"<gid>","automation_error":"<gid>"}',
   agency: '{"DH":"<gid of Dealer Media House option>"}',
@@ -41,6 +21,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const admin = can(user, "admin");
   const owner = can(user, "owner");
   const roles = p.role === "client_directory" ? DIRECTORY_ROLES : INTAKE_ROLES;
+  const projectFieldSet = new Set<string>(Array.isArray(p.field_gids) ? (p.field_gids as string[]) : []);
   const byRole = new Map(d.mappings.map((m) => [m.role, m]));
   const problems: string[] = sp.problems ? JSON.parse(sp.problems) : [];
   return (
@@ -97,13 +78,13 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
 
       <div className="card" style={{ marginTop: 14 }}>
         <h2>Field mappings</h2>
-        {fields.length === 0 && <p className="muted">No fields cached yet. Use “Load fields from Asana”.</p>}
+        {projectFieldSet.size === 0 && <div className="banner warn">Click <strong>Load fields from Asana</strong> first. The dropdowns below only list fields that are on this Asana project.</div>}
         <table>
           <thead><tr><th>Role</th><th>Asana field</th><th>Option map (enum roles)</th><th></th></tr></thead>
           <tbody>
             {roles.map(([role, label, type]) => {
               const m = byRole.get(role);
-              const candidates = fields.filter((f) => f.resource_subtype === type || (type === "enum" && f.resource_subtype === "enum"));
+              const candidates = fields.filter((f) => projectFieldSet.has(f.field_gid) && f.resource_subtype === type);
               const mappedField = fields.find((f) => f.field_gid === m?.field_gid);
               return (
                 <tr key={role}>
@@ -113,6 +94,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                       <input type="hidden" name="id" value={id} /><input type="hidden" name="role" value={role} />
                       <select key={String(m?.field_gid ?? "")} name="field_gid" defaultValue={m?.field_gid ?? ""} style={{ maxWidth: 320 }}>
                         <option value="">Not mapped</option>
+                        {m && !candidates.some((f) => f.field_gid === m.field_gid) && <option value={m.field_gid}>⚠ {m.field_name ?? m.field_gid} is NOT on this project, pick another</option>}
                         {candidates.map((f) => <option key={f.field_gid} value={f.field_gid}>{f.name}{f.is_global ? " (global)" : ""} · {f.field_gid}</option>)}
                       </select>
                       {type === "enum" && role !== "client_selection" && role !== "product" && (

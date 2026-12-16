@@ -1,7 +1,7 @@
 import { listReview } from "@/lib/db/queries";
 import { Badge, Empty, Json, PageHeader, TaskLink, When } from "@/components/ui";
 import { can, currentUser } from "@/lib/auth";
-import { decideRegistrationAction, resolveReview } from "@/app/actions";
+import { decideRegistrationAction, resolveReview, retryAllFailed } from "@/app/actions";
 
 const KINDS = [
   ["", "All"], ["new_client_registration", "New clients"], ["duplicate_candidate", "Potential duplicates"], ["sync_conflict", "Sync differences"],
@@ -16,7 +16,7 @@ export default async function Review({ searchParams }: { searchParams: Promise<{
   const reviewer = can(user, "reviewer");
   return (
     <>
-      <PageHeader title="Review Queue" sub="Everything the automation will not decide on its own." />
+      <PageHeader title="Review Queue" sub="Everything the automation will not decide on its own." actions={can(user, "admin") ? <form action={retryAllFailed}><button className="btn small">Retry all failed jobs</button></form> : undefined} />
       <div className="row" style={{ marginBottom: 12 }}>
         {KINDS.map(([v, l]) => <a key={v} href={`?kind=${v}`} className={`btn small ${(sp.kind ?? "") === v ? "primary" : ""}`}>{l}</a>)}
         <a href={`?kind=${sp.kind ?? ""}&status=${sp.status === "resolved" ? "open" : "resolved"}`} className="btn small">{sp.status === "resolved" ? "Show open" : "Show resolved"}</a>

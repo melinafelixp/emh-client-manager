@@ -35,6 +35,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           {d.history.length > 0 && (<><h3>Renamed</h3>{d.history.map((h, i) => <div key={i} className="small">{h.old_name} → {h.new_name} <span className="muted"><When at={h.changed_at} /></span></div>)}</>)}
           {admin && (
             <div className="stack" style={{ marginTop: 14 }}>
+              <form action={clientAction} className="row"><input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="group" /><input type="text" name="group" defaultValue={String(c.group_name ?? "")} placeholder="Dealer group (blank = none)" style={{ minWidth: 240 }} /><button className="btn small">Set dealer group</button></form>
               <form action={clientAction} className="row"><input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="alias" /><input type="text" name="alias" placeholder="Add alias" required /><button className="btn small">Add alias</button></form>
               <form action={clientAction} className="row"><input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="rename" /><input type="text" name="name" defaultValue={String(c.name)} required style={{ minWidth: 240 }} /><button className="btn small">Rename (code stays)</button></form>
               <form action={clientAction} className="row"><input type="hidden" name="id" value={id} /><input type="hidden" name="op" value="status" />
