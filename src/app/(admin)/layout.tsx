@@ -4,6 +4,8 @@ import { getSettings } from "@/lib/db/settings";
 import { effectiveWriteMode, serverEnv } from "@/lib/env";
 import { Nav } from "@/components/Nav";
 import { setPaused } from "@/app/actions";
+import { ActionError } from "@/components/ActionError";
+import { Suspense } from "react";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +43,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             )}
           </div>
         )}
+        <Suspense fallback={null}><ActionError /></Suspense>
         {children}
       </main>
     </div>

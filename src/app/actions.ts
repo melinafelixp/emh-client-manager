@@ -1,7 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
+import { headers } from "next/headers";
 import { requireUser } from "@/lib/auth";
 import { q, q1, tx } from "@/lib/db/pool";
 import { writeAudit } from "@/lib/db/audit";
@@ -17,14 +18,76 @@ const s = (fd: FormData, k: string) => {
   return typeof v === "string" ? v.trim() : "";
 };
 
+// ---------------------------------------------------------------- error handling
+// Any failure inside an action sends the user back to the page they were on with a
+// readable message (shown by <ActionError/>) instead of Next's generic error page.
+function friendlyMessage(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  const code = (e as { code?: string } | null)?.code;
+  if (code === "23505") return "That value already exists (duplicate). Nothing was changed.";
+  if (code === "23514") return "That change breaks a safety rule in the database. " + raw;
+  if (code === "23503") return "That refers to a record that does not exist.";
+  return raw.slice(0, 300) || "Something went wrong.";
+}
+
+async function guard(run: () => Promise<unknown>): Promise<void> {
+  let message: string | null = null;
+  try {
+    await run();
+  } catch (e) {
+    unstable_rethrow(e); // let redirect()/notFound() through
+    console.error("[action]", e);
+    message = friendlyMessage(e);
+  }
+  if (message !== null) {
+    const h = await headers();
+    let path = "/";
+    try {
+      const ref = new URL(h.get("referer") ?? "/", "http://x");
+      ref.searchParams.delete("error");
+      ref.searchParams.set("error", message);
+      path = ref.pathname + ref.search;
+    } catch {
+      path = `/?error=${encodeURIComponent(message)}`;
+    }
+    redirect(path);
+  }
+}
+
+// Accepts JSON pasted from chat/docs: curly quotes, backticks, code fences, trailing commas.
+function parseOptionMap(raw: string): Record<string, string> {
+  const cleaned = raw
+    .replace(/```[a-z]*/gi, "")
+    .replace(/`/g, "")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"')
+    .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
+    .replace(/\u00A0/g, " ")
+    .replace(/,\s*}/g, "}")
+    .trim();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    throw new Error('The option map is not valid JSON. It should look like {"key":"1234567890"} with straight double quotes. Nothing was saved.');
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("The option map must be a { } object. Nothing was saved.");
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    const gid = String(v ?? "").trim();
+    if (!/^\d+$/.test(gid)) throw new Error(`The option map value for "${k}" should be an Asana option ID (digits only), got "${gid.slice(0, 40)}". Nothing was saved.`);
+    out[k.trim()] = gid;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- automation switches
-export async function setPaused(fd: FormData) {
+async function setPausedImpl(fd: FormData) {
   const u = await requireUser("admin");
   await setSetting("automation_paused", s(fd, "paused") === "true", u.id);
   revalidatePath("/", "layout");
 }
 
-export async function setWriteMode(fd: FormData) {
+async function setWriteModeImpl(fd: FormData) {
   const u = await requireUser("owner");
   const mode = s(fd, "mode") as WriteMode;
   if (!WRITE_MODES.includes(mode)) throw new Error("Invalid mode");
@@ -32,7 +95,7 @@ export async function setWriteMode(fd: FormData) {
   revalidatePath("/settings");
 }
 
-export async function saveSettingsJson(fd: FormData) {
+async function saveSettingsJsonImpl(fd: FormData) {
   const u = await requireUser("admin");
   const key = s(fd, "key") as keyof AppSettings;
   if (!["naming", "reconciliation", "dropdown_capacity", "notifications"].includes(key)) throw new Error("This setting cannot be edited here");
@@ -50,7 +113,7 @@ export async function saveSettingsJson(fd: FormData) {
   revalidatePath("/settings");
 }
 
-export async function unlockProductionSequence(fd: FormData) {
+async function unlockProductionSequenceImpl(fd: FormData) {
   const u = await requireUser("owner");
   const id = s(fd, "id");
   const seq = await q1<{ display_prefix: string }>("select display_prefix from code_sequences where id = $1 and environment = 'production'", [id]);
@@ -61,7 +124,7 @@ export async function unlockProductionSequence(fd: FormData) {
   revalidatePath("/settings");
 }
 
-export async function setUserRole(fd: FormData) {
+async function setUserRoleImpl(fd: FormData) {
   const u = await requireUser("owner");
   const id = s(fd, "id");
   if (id === u.id) throw new Error("You cannot change your own role");
@@ -70,7 +133,7 @@ export async function setUserRole(fd: FormData) {
   revalidatePath("/settings");
 }
 
-export async function addUser(fd: FormData) {
+async function addUserImpl(fd: FormData) {
   const u = await requireUser("owner");
   const id = s(fd, "id");
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Paste the user's Supabase Auth user ID");
@@ -80,14 +143,14 @@ export async function addUser(fd: FormData) {
 }
 
 // ---------------------------------------------------------------- jobs
-export async function retryJobAction(fd: FormData) {
+async function retryJobActionImpl(fd: FormData) {
   const u = await requireUser("admin");
   await retryJob(Number(s(fd, "id")));
   await writeAudit({ actorType: "user", actorId: u.id, action: "job.retry", entityType: "job", entityId: s(fd, "id") });
   revalidatePath("/activity");
 }
 
-export async function reprocessTask(fd: FormData) {
+async function reprocessTaskImpl(fd: FormData) {
   const u = await requireUser("admin");
   const gid = s(fd, "task");
   if (!/^\d+$/.test(gid)) throw new Error("Enter a task GID");
@@ -96,7 +159,7 @@ export async function reprocessTask(fd: FormData) {
   revalidatePath("/activity");
 }
 
-export async function runReconcileNow() {
+async function runReconcileNowImpl() {
   const u = await requireUser("admin");
   await enqueue("reconcile", "reconcile");
   await writeAudit({ actorType: "user", actorId: u.id, action: "reconcile.requested" });
@@ -104,19 +167,19 @@ export async function runReconcileNow() {
 }
 
 // ---------------------------------------------------------------- projects
-export async function refreshCatalogue() {
+async function refreshCatalogueImpl() {
   const u = await requireUser("admin");
   await refreshWorkspaceCatalogue(u.id);
   revalidatePath("/projects");
 }
 
-export async function loadProjectFields(fd: FormData) {
+async function loadProjectFieldsImpl(fd: FormData) {
   await requireUser("admin");
   await cacheProjectFields(s(fd, "project_gid"));
   revalidatePath(`/projects/${s(fd, "id")}`);
 }
 
-export async function saveProject(fd: FormData) {
+async function saveProjectImpl(fd: FormData) {
   const u = await requireUser("admin");
   const id = s(fd, "id");
   const agency = s(fd, "agency") || null;
@@ -141,7 +204,7 @@ export async function saveProject(fd: FormData) {
   revalidatePath(`/projects/${id}`);
 }
 
-export async function saveMapping(fd: FormData) {
+async function saveMappingImpl(fd: FormData) {
   const u = await requireUser("admin");
   const id = s(fd, "id");
   const role = s(fd, "role");
@@ -154,11 +217,7 @@ export async function saveMapping(fd: FormData) {
       let optionMap: Record<string, string> = {};
       const raw = s(fd, "option_map");
       if (raw) {
-        try {
-          optionMap = JSON.parse(raw);
-        } catch {
-          throw new Error("Option map must be valid JSON");
-        }
+        optionMap = parseOptionMap(raw);
       }
       await q(
         `insert into asana_field_mappings (project_id, role, field_gid, field_name, resource_subtype, option_map) values ($1,$2,$3,$4,$5,$6)
@@ -176,7 +235,7 @@ export async function saveMapping(fd: FormData) {
 const REQUIRED_INTAKE = ["client_selection", "client_code", "official_client_name", "campaign_month", "client_verification", "new_client_name"];
 const VERIFICATION_KEYS = ["pending_verification", "verified", "potential_duplicate", "automation_error"];
 
-export async function validateProject(fd: FormData) {
+async function validateProjectImpl(fd: FormData) {
   const u = await requireUser("admin");
   const id = s(fd, "id");
   const p = await q1<{ role: string; agency_id: string | null; environment: string; project_gid: string }>("select role, agency_id, environment, project_gid from asana_projects where id = $1", [id]);
@@ -212,7 +271,7 @@ export async function validateProject(fd: FormData) {
   redirect(`/projects/${id}?${ok ? "validated=1" : `problems=${encodeURIComponent(JSON.stringify(problems))}`}`);
 }
 
-export async function approveProject(fd: FormData) {
+async function approveProjectImpl(fd: FormData) {
   const u = await requireUser("owner");
   const id = s(fd, "id");
   const row = await q1("update asana_projects set approved_by = $2, approved_at = now() where id = $1 and config_validated_at is not null returning id", [id, u.id]);
@@ -221,7 +280,7 @@ export async function approveProject(fd: FormData) {
   revalidatePath(`/projects/${id}`);
 }
 
-export async function setAutomation(fd: FormData) {
+async function setAutomationImpl(fd: FormData) {
   const u = await requireUser("owner");
   const id = s(fd, "id");
   const on = s(fd, "on") === "true";
@@ -237,7 +296,7 @@ export async function setAutomation(fd: FormData) {
   revalidatePath("/projects");
 }
 
-export async function registerSelectionField(fd: FormData) {
+async function registerSelectionFieldImpl(fd: FormData) {
   const u = await requireUser("admin");
   const gid = s(fd, "field_gid");
   const f = await q1<{ name: string; enum_options: { gid: string; name: string; enabled: boolean }[]; resource_subtype: string }>("select name, enum_options, resource_subtype from asana_custom_fields where field_gid = $1", [gid]);
@@ -255,26 +314,26 @@ export async function registerSelectionField(fd: FormData) {
 }
 
 // ---------------------------------------------------------------- discovery & candidate review
-export async function startScanAction(fd: FormData) {
+async function startScanActionImpl(fd: FormData) {
   const u = await requireUser("reviewer");
   const id = await startScan({ projectGids: fd.getAll("projects").map(String), dateFrom: s(fd, "from"), dateTo: s(fd, "to"), includeCompleted: s(fd, "completed") !== "false" }, u.id);
   redirect(`/discovery/${id}`);
 }
 
-export async function cancelScan(fd: FormData) {
+async function cancelScanImpl(fd: FormData) {
   await requireUser("reviewer");
   await q("update discovery_scans set status = 'cancelled' where id = $1 and status in ('queued','running','paused')", [s(fd, "id")]);
   revalidatePath(`/discovery/${s(fd, "id")}`);
 }
 
-export async function resumeScan(fd: FormData) {
+async function resumeScanImpl(fd: FormData) {
   await requireUser("reviewer");
   await q("update discovery_scans set status = 'queued' where id = $1 and status in ('failed','cancelled','paused')", [s(fd, "id")]);
   await enqueue("discovery_scan", `discovery_scan:${s(fd, "id")}`, { payload: { scanId: s(fd, "id") } });
   revalidatePath(`/discovery/${s(fd, "id")}`);
 }
 
-export async function rebuildGroups(fd: FormData) {
+async function rebuildGroupsImpl(fd: FormData) {
   await requireUser("reviewer");
   await buildCandidateGroups(s(fd, "id"));
   revalidatePath(`/discovery/${s(fd, "id")}`);
@@ -284,7 +343,7 @@ async function groupAudit(userId: string, action: string, groupId: string, after
   await writeAudit({ actorType: "user", actorId: userId, action: `candidate.${action}`, entityType: "candidate_group", entityId: groupId, after });
 }
 
-export async function updateGroup(fd: FormData) {
+async function updateGroupImpl(fd: FormData) {
   const u = await requireUser("reviewer");
   const id = s(fd, "id");
   const op = s(fd, "op");
@@ -345,7 +404,7 @@ export async function updateGroup(fd: FormData) {
   revalidatePath(`/discovery/${scan}`);
 }
 
-export async function bulkApproveClean(fd: FormData) {
+async function bulkApproveCleanImpl(fd: FormData) {
   const u = await requireUser("reviewer");
   const scan = s(fd, "scan");
   if (s(fd, "confirm") !== "reviewed") throw new Error('Type "reviewed" to confirm you checked these groups');
@@ -364,7 +423,7 @@ export async function bulkApproveClean(fd: FormData) {
  * unlocked, processed in small batches so it can be resumed. Historical tasks are linked in the
  * registry only; Asana tasks are NOT renamed here.
  */
-export async function registerApprovedGroups(fd: FormData) {
+async function registerApprovedGroupsImpl(fd: FormData) {
   const u = await requireUser("owner");
   const scan = s(fd, "scan");
   const limit = Math.min(100, Number(s(fd, "limit") || 25));
@@ -400,7 +459,7 @@ export async function registerApprovedGroups(fd: FormData) {
 }
 
 // ---------------------------------------------------------------- review queue
-export async function decideRegistrationAction(fd: FormData) {
+async function decideRegistrationActionImpl(fd: FormData) {
   const u = await requireUser("reviewer");
   const action = s(fd, "action");
   const id = s(fd, "registration");
@@ -413,7 +472,7 @@ export async function decideRegistrationAction(fd: FormData) {
   revalidatePath("/review");
 }
 
-export async function resolveReview(fd: FormData) {
+async function resolveReviewImpl(fd: FormData) {
   const u = await requireUser("reviewer");
   const id = s(fd, "id");
   const status = s(fd, "status") === "rejected" ? "rejected" : "resolved";
@@ -424,7 +483,7 @@ export async function resolveReview(fd: FormData) {
 }
 
 // ---------------------------------------------------------------- clients
-export async function clientAction(fd: FormData) {
+async function clientActionImpl(fd: FormData) {
   const u = await requireUser("admin");
   const id = s(fd, "id");
   const op = s(fd, "op");
@@ -438,14 +497,14 @@ export async function clientAction(fd: FormData) {
   revalidatePath(`/clients/${id}`);
 }
 
-export async function createTestClient(fd: FormData) {
+async function createTestClientImpl(fd: FormData) {
   const u = await requireUser("admin");
   const rel = await createClient({ agencyPrefix: s(fd, "agency"), environment: "test", officialName: s(fd, "name"), entity: { name: s(fd, "name"), websiteDomain: s(fd, "website") || null, city: s(fd, "city") || null, state: s(fd, "state") || null } }, u.id);
   redirect(`/clients/${rel.id}`);
 }
 
 // ---------------------------------------------------------------- webhooks
-export async function registerWebhook(fd: FormData) {
+async function registerWebhookImpl(fd: FormData) {
   const u = await requireUser("owner");
   const id = s(fd, "id");
   const p = await q1<{ project_gid: string; approved_at: string | null }>("select project_gid, approved_at from asana_projects where id = $1", [id]);
@@ -467,4 +526,93 @@ export async function registerWebhook(fd: FormData) {
   await q("update webhook_subscriptions set webhook_gid = $2 where id = $1", [sub!.id, res.data.gid]);
   await writeAudit({ actorType: "user", actorId: u.id, action: "webhook.registered", entityType: "asana_project", entityId: id, after: { webhookGid: res.data.gid } });
   revalidatePath(`/projects/${id}`);
+}
+
+// ---------------------------------------------------------------- exported actions (guarded)
+export async function setPaused(fd: FormData) {
+  await guard(() => setPausedImpl(fd));
+}
+export async function setWriteMode(fd: FormData) {
+  await guard(() => setWriteModeImpl(fd));
+}
+export async function saveSettingsJson(fd: FormData) {
+  await guard(() => saveSettingsJsonImpl(fd));
+}
+export async function unlockProductionSequence(fd: FormData) {
+  await guard(() => unlockProductionSequenceImpl(fd));
+}
+export async function setUserRole(fd: FormData) {
+  await guard(() => setUserRoleImpl(fd));
+}
+export async function addUser(fd: FormData) {
+  await guard(() => addUserImpl(fd));
+}
+export async function retryJobAction(fd: FormData) {
+  await guard(() => retryJobActionImpl(fd));
+}
+export async function reprocessTask(fd: FormData) {
+  await guard(() => reprocessTaskImpl(fd));
+}
+export async function runReconcileNow() {
+  await guard(() => runReconcileNowImpl());
+}
+export async function refreshCatalogue() {
+  await guard(() => refreshCatalogueImpl());
+}
+export async function loadProjectFields(fd: FormData) {
+  await guard(() => loadProjectFieldsImpl(fd));
+}
+export async function saveProject(fd: FormData) {
+  await guard(() => saveProjectImpl(fd));
+}
+export async function saveMapping(fd: FormData) {
+  await guard(() => saveMappingImpl(fd));
+}
+export async function validateProject(fd: FormData) {
+  await guard(() => validateProjectImpl(fd));
+}
+export async function approveProject(fd: FormData) {
+  await guard(() => approveProjectImpl(fd));
+}
+export async function setAutomation(fd: FormData) {
+  await guard(() => setAutomationImpl(fd));
+}
+export async function registerSelectionField(fd: FormData) {
+  await guard(() => registerSelectionFieldImpl(fd));
+}
+export async function startScanAction(fd: FormData) {
+  await guard(() => startScanActionImpl(fd));
+}
+export async function cancelScan(fd: FormData) {
+  await guard(() => cancelScanImpl(fd));
+}
+export async function resumeScan(fd: FormData) {
+  await guard(() => resumeScanImpl(fd));
+}
+export async function rebuildGroups(fd: FormData) {
+  await guard(() => rebuildGroupsImpl(fd));
+}
+export async function updateGroup(fd: FormData) {
+  await guard(() => updateGroupImpl(fd));
+}
+export async function bulkApproveClean(fd: FormData) {
+  await guard(() => bulkApproveCleanImpl(fd));
+}
+export async function registerApprovedGroups(fd: FormData) {
+  await guard(() => registerApprovedGroupsImpl(fd));
+}
+export async function decideRegistrationAction(fd: FormData) {
+  await guard(() => decideRegistrationActionImpl(fd));
+}
+export async function resolveReview(fd: FormData) {
+  await guard(() => resolveReviewImpl(fd));
+}
+export async function clientAction(fd: FormData) {
+  await guard(() => clientActionImpl(fd));
+}
+export async function createTestClient(fd: FormData) {
+  await guard(() => createTestClientImpl(fd));
+}
+export async function registerWebhook(fd: FormData) {
+  await guard(() => registerWebhookImpl(fd));
 }
