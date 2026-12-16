@@ -17,7 +17,26 @@ function configChecks() {
     ASANA_ACCESS_TOKEN_set: !!e.ASANA_ACCESS_TOKEN,
     ASANA_WRITE_MODE: ["off", "test_only", "production"].includes(e.ASANA_WRITE_MODE ?? "off") ? (e.ASANA_WRITE_MODE ?? "off (default)") : "INVALID",
     CRON_SECRET_set: (e.CRON_SECRET ?? "").length >= 16,
+    ...dbShape(db),
   };
+}
+
+/** Which kind of Supabase connection string this is (no values). */
+function dbShape(db: string) {
+  try {
+    const u = new URL(db);
+    return {
+      DB_host_kind: u.hostname.endsWith("pooler.supabase.com") ? "pooler" : u.hostname.startsWith("db.") ? "direct" : "other",
+      DB_port: u.port || "5432",
+      DB_user_has_project_ref: /^postgres\.[a-z0-9]+$/.test(decodeURIComponent(u.username)),
+      DB_password_length: decodeURIComponent(u.password).length,
+      DB_password_has_brackets: /[\[\]]/.test(decodeURIComponent(u.password)),
+      DB_password_has_spaces: /\s/.test(decodeURIComponent(u.password)),
+      DB_extra_text_after_url: /\s/.test(db.trim()),
+    };
+  } catch {
+    return { DB_url_parse_error: true };
+  }
 }
 
 export async function GET() {
