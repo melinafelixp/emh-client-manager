@@ -48,6 +48,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-
 .banner.warn { background: var(--warn-soft); border-color: #f3d19c; color: #6b3d00; }
 .banner.bad { background: var(--bad-soft); border-color: #f5b5ae; color: #7a1a12; }
 .banner.info { background: var(--brand-soft); border-color: #c4d3ff; color: #19357f; }
+.banner.ok { background: var(--ok-soft); border-color: #a8dcc0; color: #0f5132; }
 
 .grid { display: grid; gap: 14px; }
 .grid.k4 { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }

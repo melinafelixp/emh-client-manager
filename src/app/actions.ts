@@ -31,29 +31,36 @@ function friendlyMessage(e: unknown): string {
   return raw.slice(0, 300) || "Something went wrong.";
 }
 
+async function backTo(param: "error" | "saved", message: string): Promise<never> {
+  const h = await headers();
+  let path = "/";
+  try {
+    const ref = new URL(h.get("referer") ?? "/", "http://x");
+    ref.searchParams.delete("error");
+    ref.searchParams.delete("saved");
+    ref.searchParams.set(param, message);
+    path = ref.pathname + ref.search;
+  } catch {
+    path = `/?${param}=${encodeURIComponent(message)}`;
+  }
+  redirect(path);
+}
+
+/** Runs an action. Failures come back as a red banner; a returned string comes back as a green "Saved" banner. */
 async function guard(run: () => Promise<unknown>): Promise<void> {
   let message: string | null = null;
+  let success: string | null = null;
   try {
-    await run();
+    const r = await run();
+    if (typeof r === "string") success = r;
   } catch (e) {
     unstable_rethrow(e); // let redirect()/notFound() through
     console.error("[action]", e);
     await recordError(e, { kind: "action/handled" });
     message = friendlyMessage(e);
   }
-  if (message !== null) {
-    const h = await headers();
-    let path = "/";
-    try {
-      const ref = new URL(h.get("referer") ?? "/", "http://x");
-      ref.searchParams.delete("error");
-      ref.searchParams.set("error", message);
-      path = ref.pathname + ref.search;
-    } catch {
-      path = `/?error=${encodeURIComponent(message)}`;
-    }
-    redirect(path);
-  }
+  if (message !== null) await backTo("error", message);
+  if (success !== null) await backTo("saved", success);
 }
 
 // Accepts JSON pasted from chat/docs: curly quotes, backticks, code fences, trailing commas.
@@ -204,6 +211,7 @@ async function saveProjectImpl(fd: FormData) {
     await writeAudit({ actorType: "user", actorId: u.id, action: "project.updated", entityType: "asana_project", entityId: id, before, after: Object.fromEntries(fd.entries()) }, db);
   });
   revalidatePath(`/projects/${id}`);
+  return "Project settings saved.";
 }
 
 async function saveMappingImpl(fd: FormData) {
@@ -211,11 +219,16 @@ async function saveMappingImpl(fd: FormData) {
   const id = s(fd, "id");
   const role = s(fd, "role");
   const gid = s(fd, "field_gid");
+  const rawMap = s(fd, "option_map");
+  if (!gid && rawMap) throw new Error("Pick the Asana field in the dropdown first (it says \"Not mapped\"), then click Save. Nothing was saved.");
+  let savedName = "";
   await tx(async (db) => {
     if (!gid) {
       await q("delete from asana_field_mappings where project_id = $1 and role = $2", [id, role], db);
     } else {
       const f = await q1<{ name: string; resource_subtype: string }>("select name, resource_subtype from asana_custom_fields where field_gid = $1", [gid], db);
+      if (!f) throw new Error("That Asana field isn't loaded yet. Click \"Load fields from Asana\" at the top of this page, then save again. Nothing was saved.");
+      savedName = f.name;
       let optionMap: Record<string, string> = {};
       const raw = s(fd, "option_map");
       if (raw) {
@@ -232,6 +245,7 @@ async function saveMappingImpl(fd: FormData) {
     await writeAudit({ actorType: "user", actorId: u.id, action: "project.mapping_saved", entityType: "asana_project", entityId: id, after: { role, gid } }, db);
   });
   revalidatePath(`/projects/${id}`);
+  return gid ? `${role.replace(/_/g, " ")} is now mapped to "${savedName}".` : `${role.replace(/_/g, " ")} is now unmapped.`;
 }
 
 const REQUIRED_INTAKE = ["client_selection", "client_code", "official_client_name", "campaign_month", "client_verification", "new_client_name"];
