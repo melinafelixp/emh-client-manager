@@ -304,8 +304,11 @@ export async function pollProjects(client: AsanaClient) {
 export async function reconcileAll(client: AsanaClient) {
   const db = await q<DbClient & { agency_id: string; environment: string }>(
     `select r.id as "relationshipId", r.client_code as code, r.official_name as "officialName", r.status, d.task_gid as "directoryTaskGid",
-            o.enum_option_gid as "optionGid", d.last_remote_snapshot as "lastPushed", r.agency_id, r.environment
-       from client_relationships r left join asana_directory_records d on d.relationship_id = r.id left join dropdown_options o on o.relationship_id = r.id`);
+            o.enum_option_gid as "optionGid", d.last_remote_snapshot as "lastPushed", r.agency_id, r.environment,
+            json_build_object('directory_website', e.website_domain, 'directory_street', e.street, 'directory_city', e.city, 'directory_state', e.state,
+                              'directory_dealer_group', (select g.name from business_entities g where g.id = e.parent_entity_id)) as expected
+       from client_relationships r join business_entities e on e.id = r.entity_id
+       left join asana_directory_records d on d.relationship_id = r.id left join dropdown_options o on o.relationship_id = r.id`);
   const repo = new PgAutomationRepo();
   const diffs = [];
   for (const environment of ["test", "production"]) {
@@ -314,8 +317,11 @@ export async function reconcileAll(client: AsanaClient) {
     const tasks: DirectoryTask[] = [];
     const codeGid = dir.maps.directory_client_code?.field_gid;
     const statusGid = dir.maps.directory_status?.field_gid;
+    const textRoles = ["directory_website", "directory_street", "directory_city", "directory_state", "directory_dealer_group"].filter((r) => dir.maps[r]);
     for await (const { item } of client.paginate<AsanaTask>(`/projects/${dir.projectGid}/tasks`, { opt_fields: "name,custom_fields.text_value,custom_fields.enum_value.name" })) {
-      tasks.push({ gid: item.gid, name: item.name, values: { client_code: item.custom_fields?.find((c) => c.gid === codeGid)?.text_value ?? null, status: item.custom_fields?.find((c) => c.gid === statusGid)?.enum_value?.name ?? null } });
+      const values: Record<string, string | null> = { client_code: item.custom_fields?.find((c) => c.gid === codeGid)?.text_value ?? null, status: item.custom_fields?.find((c) => c.gid === statusGid)?.enum_value?.name ?? null };
+      for (const role of textRoles) values[role] = item.custom_fields?.find((c) => c.gid === dir.maps[role].field_gid)?.text_value ?? null;
+      tasks.push({ gid: item.gid, name: item.name, values });
     }
     diffs.push(...diffDirectory(db.filter((c) => c.environment === environment), tasks));
   }
@@ -325,7 +331,7 @@ export async function reconcileAll(client: AsanaClient) {
     diffs.push(...diffDropdown(db.filter((c) => c.agency_id === f.agency_id && c.environment === f.environment), def.enum_options ?? []));
   }
   for (const d of diffs) {
-    const key = `reconcile:${d.type}:${"relationshipId" in d ? d.relationshipId : "optionGid" in d ? d.optionGid : "taskGid" in d ? d.taskGid : d.code}`;
+    const key = `reconcile:${d.type}:${d.type === "directory_value_differs" ? `${d.field}:` : ""}${"relationshipId" in d ? d.relationshipId : "optionGid" in d ? d.optionGid : "taskGid" in d ? d.taskGid : d.code}`;
     await repo.openReview({ kind: "sync_conflict", title: describeDifference(d), dedupeKey: key, payload: d as unknown as Record<string, unknown>, relationshipId: "relationshipId" in d ? d.relationshipId : undefined });
   }
   await q("insert into sync_runs (kind, finished_at, ok, summary) values ('reconcile', now(), true, $1)", [JSON.stringify({ differences: diffs.length })]);

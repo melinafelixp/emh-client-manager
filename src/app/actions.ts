@@ -95,6 +95,10 @@ function parseOptionMap(raw: string): Record<string, string> {
 async function setPausedImpl(fd: FormData) {
   const u = await requireUser("admin");
   await setSetting("automation_paused", s(fd, "paused") === "true", u.id);
+  if (s(fd, "paused") !== "true") {
+    // Resume: anything held back by the pause runs now instead of at its next 5-minute check.
+    await q("update processing_jobs set run_after = now() where status = 'waiting' and last_error = 'Automation paused'");
+  }
   revalidatePath("/", "layout");
 }
 

@@ -15,6 +15,7 @@ export interface DbClient {
   directoryTaskGid: string | null;
   optionGid: string | null;
   lastPushed?: Record<string, string | null>; // directory values we last wrote
+  expected?: Record<string, string | null>; // extra directory text fields by role (directory_city, ...)
 }
 
 export interface DirectoryTask {
@@ -60,6 +61,12 @@ export function diffDirectory(db: DbClient[], tasks: DirectoryTask[]): Differenc
     }
     const expected: Record<string, string | null> = { name: c.officialName, client_code: c.code, status: STATUS_LABEL[c.status] };
     const actual: Record<string, string | null> = { name: t.name, client_code: t.values.client_code ?? null, status: t.values.status ?? null };
+    // Extra text fields (website, address, city, state, dealer group): compared only when mapped on the directory.
+    for (const [role, v] of Object.entries(c.expected ?? {})) {
+      if (!(role in t.values)) continue;
+      expected[role] = v ?? "";
+      actual[role] = t.values[role] ?? "";
+    }
     for (const field of Object.keys(expected)) {
       if ((expected[field] ?? null) !== (actual[field] ?? null)) {
         // If Asana differs from what we last pushed, a person edited it there.
@@ -105,7 +112,7 @@ export function describeDifference(d: Difference): string {
     case "missing_directory_task": return `${d.code} has no Master Client Directory task yet.`;
     case "directory_task_deleted": return `The directory task for ${d.code} was not found in Asana (deleted or moved).`;
     case "unknown_directory_task": return `Directory task "${d.name}"${d.code ? ` (code ${d.code})` : ""} is not linked to any client record.`;
-    case "directory_value_differs": return `${d.code}: ${d.field} is "${d.asana ?? ""}" in Asana but "${d.db ?? ""}" in the registry${d.editedInAsana ? " (changed in Asana since the last sync)" : ""}.`;
+    case "directory_value_differs": return `${d.code}: ${d.field.replace(/^directory_/, "").replace(/_/g, " ")} is "${d.asana ?? ""}" in Asana but "${d.db ?? ""}" in the registry${d.editedInAsana ? " (changed in Asana since the last sync)" : ""}.`;
     case "missing_dropdown_option": return `${d.code} is active but has no dropdown option.`;
     case "dropdown_option_deleted": return `The dropdown option for ${d.code} no longer exists.`;
     case "dropdown_label_differs": return `Dropdown label for ${d.code} is "${d.actual}", expected "${d.expected}".`;

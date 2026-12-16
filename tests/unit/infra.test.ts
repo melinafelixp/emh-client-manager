@@ -136,3 +136,15 @@ describe("3-digit codes", () => {
     expect(parseDropdownLabel("DH-1234 - Big Store")).toEqual({ code: "DH-1234", name: "Big Store" });
   });
 });
+
+describe("reconciliation of address fields (Stage 2 finding)", () => {
+  it("reports a city edited by hand in the Asana directory", () => {
+    const db = [{ relationshipId: "r2", code: "TDH-002", officialName: "TEST Riverbend Hyundai", status: "active" as const, directoryTaskGid: "d2", optionGid: "o2", lastPushed: { directory_city: "Austin" }, expected: { directory_city: "Austin", directory_street: null } }];
+    const d = diffDirectory(db, [{ gid: "d2", name: "TEST Riverbend Hyundai", values: { client_code: "TDH-002", status: "Active", directory_city: "Houston" } }]);
+    expect(d).toEqual([expect.objectContaining({ type: "directory_value_differs", field: "directory_city", db: "Austin", asana: "Houston", editedInAsana: true })]);
+  });
+  it("ignores fields that are not mapped on the directory", () => {
+    const db = [{ relationshipId: "r2", code: "TDH-002", officialName: "X", status: "active" as const, directoryTaskGid: "d2", optionGid: "o2", expected: { directory_dealer_group: "Group" } }];
+    expect(diffDirectory(db, [{ gid: "d2", name: "X", values: { client_code: "TDH-002", status: "Active" } }])).toEqual([]);
+  });
+});
