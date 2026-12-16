@@ -40,3 +40,10 @@ Checked against the official Asana developer documentation on 2026-12-16. Items 
 - Webhook re-registration after Asana deletes a webhook is a manual button.
 - Duplicate detection is rule-based and explainable. Its thresholds should be tuned on your real historical data during Stage 3 before any automatic approval is considered.
 - Very large dropdowns: Asana's 500-option ceiling cannot be worked around in code; see the decision above.
+
+## Decisions recorded 2026-12-16 (from the Stage 1 report)
+
+- Client Status: the "pending" option should read "Pending Verification" (it currently reads "Pending Validation"). The app maps options by GID, so the label can be renamed in Asana without breaking anything.
+- Directory fields Dealer Group and Client Aliases: skipped (not mapped). Aliases stay in the registry only.
+- Use the fields on the TEST project: Client Code `1221596228805533` and Client Record `1221596095999191`. The other global "Client Code" and "Client record" fields are ignored.
+- Agencies: DMG gets its own prefix **DG**. Shift Digital KIA campaigns belong to Noble Media (**DN**). 321, Impact Zone and NSIGHT are out of scope for now.

@@ -93,6 +93,7 @@ insert into agencies (code_prefix, name, is_automotive) values
   ('DN', 'Noble Media', true),
   ('DD', 'DDUS', true),
   ('DE', 'Epsilon', true),
+  ('DG', 'DMG', true),
   ('EH', 'Elevate Media House', false);
 
 -- One independent sequence per agency per environment. Test sequences use a
