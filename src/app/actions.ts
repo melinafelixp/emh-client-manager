@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { headers } from "next/headers";
+import { recordError } from "@/lib/errors/record";
 import { requireUser } from "@/lib/auth";
 import { q, q1, tx } from "@/lib/db/pool";
 import { writeAudit } from "@/lib/db/audit";
@@ -37,6 +38,7 @@ async function guard(run: () => Promise<unknown>): Promise<void> {
   } catch (e) {
     unstable_rethrow(e); // let redirect()/notFound() through
     console.error("[action]", e);
+    await recordError(e, { kind: "action/handled" });
     message = friendlyMessage(e);
   }
   if (message !== null) {

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { q1 } from "@/lib/db/pool";
 
+import { recentErrors } from "@/lib/errors/record";
+
 export const dynamic = "force-dynamic";
 
 /** Unauthenticated liveness check for uptime monitors. Returns counts only, no client data. */
@@ -47,8 +49,10 @@ export async function GET() {
               (select extract(epoch from now() - min(run_after)) / 60 from processing_jobs where status = 'queued' and run_after < now())::int as oldest_queued_minutes,
               (select extract(epoch from now() - max(finished_at)) / 60 from sync_runs where kind = 'poll_projects')::int as last_poll_minutes`,
     );
+    const errs = await recentErrors(5);
+    const recent_errors = errs.map((x) => ({ at: x.at, ref: x.digest, path: x.path, method: x.method, kind: x.kind, route: x.action, name: x.name, code: x.code, message: x.message, where: x.stack }));
     const healthy = (r?.oldest_queued_minutes ?? 0) < 15 && (r?.last_poll_minutes ?? 0) < 20;
-    return NextResponse.json({ ok: healthy, ...r, config }, { status: healthy ? 200 : 503 });
+    return NextResponse.json({ ok: healthy, ...r, recent_errors, config }, { status: healthy ? 200 : 503 });
   } catch (e) {
     // Error codes only (never messages), so nothing sensitive is exposed.
     const err = e as { code?: string; message?: string };
