@@ -67,7 +67,7 @@ export async function GET() {
       XX000: "pooler rejected the user (the user should look like postgres.<project-ref>)",
     };
     const code = err.code ?? (process.env.DATABASE_URL ? "unknown" : "DATABASE_URL missing");
-    return NextResponse.json({ ok: false, error: "database unavailable", code, hint: hints[code] ?? null,
+    return NextResponse.json({ ok: false, error: "database unavailable", code, hint: /max clients|too many clients/i.test(err.message ?? "") ? "database connection limit reached (pooler session mode)" : hints[code] ?? null,
       // Pooler (XX000) messages are generic, e.g. "Tenant or user not found"; strip anything URL-like just in case.
       detail: code === "XX000" ? (err.message ?? "").replace(/\S*[@:/]\S*/g, "[..]").slice(0, 120) : undefined, config }, { status: 503 });
   }
