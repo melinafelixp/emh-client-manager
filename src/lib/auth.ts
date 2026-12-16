@@ -25,7 +25,7 @@ const DEV_USER_ID = "00000000-0000-0000-0000-00000000d0e5";
 export async function currentUser(): Promise<AppUser | null> {
   if (process.env.DEV_AUTH_BYPASS === "true") {
     if (process.env.NODE_ENV === "production") throw new Error("DEV_AUTH_BYPASS is not allowed in production");
-    await q1("insert into app_users (id, email, role, display_name) values ($1, 'dev@localhost', 'owner', 'Local developer') on conflict (id) do nothing", [DEV_USER_ID]);
+    await q1("insert into app_users (id, email, role, display_name) values ($1, 'dev@localhost', 'owner', 'Local developer') on conflict do nothing", [DEV_USER_ID]);
     return { id: DEV_USER_ID, email: "dev@localhost", role: "owner", displayName: "Local developer" };
   }
   const sb = await supabaseServer();

@@ -12,9 +12,9 @@ export default async function Clients({ searchParams }: { searchParams: Promise<
       <PageHeader title="Client Directory" sub="One row per agency relationship. Codes are permanent and never reused." />
       <form className="filters">
         <input type="search" name="q" placeholder="Search name, code, alias, city or dealer group" defaultValue={sp.q} style={{ minWidth: 320 }} />
-        <select name="agency" defaultValue={sp.agency ?? ""}><option value="">All agencies</option>{ags.map((a) => <option key={a.code_prefix} value={a.code_prefix}>{a.code_prefix} - {a.name}</option>)}</select>
-        <select name="status" defaultValue={sp.status ?? ""}><option value="">Any status</option><option value="active">Active</option><option value="pending_verification">Pending verification</option><option value="inactive">Inactive</option></select>
-        <select name="env" defaultValue={sp.env ?? ""}><option value="">Production and test</option><option value="production">Production</option><option value="test">Test</option></select>
+        <select key={String(sp.agency ?? "")} name="agency" defaultValue={sp.agency ?? ""}><option value="">All agencies</option>{ags.map((a) => <option key={a.code_prefix} value={a.code_prefix}>{a.code_prefix} - {a.name}</option>)}</select>
+        <select key={String(sp.status ?? "")} name="status" defaultValue={sp.status ?? ""}><option value="">Any status</option><option value="active">Active</option><option value="pending_verification">Pending verification</option><option value="inactive">Inactive</option></select>
+        <select key={String(sp.env ?? "")} name="env" defaultValue={sp.env ?? ""}><option value="">Production and test</option><option value="production">Production</option><option value="test">Test</option></select>
         <input type="text" name="industry" placeholder="Industry" defaultValue={sp.industry} />
         <input type="text" name="state" placeholder="State (AZ)" defaultValue={sp.state} style={{ width: 110 }} />
         <button className="btn">Filter</button>

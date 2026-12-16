@@ -29,7 +29,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
           )}
           <p className="muted small">Re-processing is safe: the processor compares the task with what it should look like and only writes the differences.</p>
           <form className="row" style={{ marginTop: 12 }}>
-            <select name="outcome" defaultValue={sp.outcome ?? ""}><option value="">All outcomes</option><option value="ok">OK</option><option value="skipped">Skipped</option><option value="error">Errors</option></select>
+            <select key={String(sp.outcome ?? "")} name="outcome" defaultValue={sp.outcome ?? ""}><option value="">All outcomes</option><option value="ok">OK</option><option value="skipped">Skipped</option><option value="error">Errors</option></select>
             <input type="text" name="task" placeholder="Filter by task GID" defaultValue={sp.task} />
             <button className="btn">Filter log</button>
           </form>

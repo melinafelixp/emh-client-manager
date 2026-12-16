@@ -14,7 +14,7 @@ function JsonSettingForm({ k, value, disabled }: { k: string; value: Record<stri
       {Object.entries(value).map(([f, v]) => (
         <label className="field" key={f}>{f.replace(/_/g, " ")}
           {typeof v === "boolean" ? (
-            <select name={`v.${f}`} defaultValue={String(v)} disabled={disabled}><option value="true">Yes</option><option value="false">No</option></select>
+            <select key={String(String(v))} name={`v.${f}`} defaultValue={String(v)} disabled={disabled}><option value="true">Yes</option><option value="false">No</option></select>
           ) : (
             <input type={typeof v === "number" ? "number" : "text"} name={`v.${f}`} defaultValue={Array.isArray(v) ? v.join(", ") : String(v)} disabled={disabled} />
           )}
@@ -45,7 +45,7 @@ export default async function Settings() {
           <p className="small">Effective: <strong>{mode.replace("_", " ")}</strong>. Deployment ceiling (ASANA_WRITE_MODE): <span className="mono">{envMode}</span>. In-app setting: <span className="mono">{s.asana_write_mode}</span>. The stricter of the two always wins.</p>
           {owner && (
             <form action={setWriteMode} className="row">
-              <select name="mode" defaultValue={s.asana_write_mode}><option value="off">Off (read-only)</option><option value="test_only">Test projects only</option><option value="production">Approved production projects</option></select>
+              <select key={String(s.asana_write_mode)} name="mode" defaultValue={s.asana_write_mode}><option value="off">Off (read-only)</option><option value="test_only">Test projects only</option><option value="production">Approved production projects</option></select>
               <button className="btn">Save write mode</button>
             </form>
           )}
@@ -97,8 +97,8 @@ export default async function Settings() {
           {us.map((u) => (
             <tr key={u.id}><td>{u.email}</td><td colSpan={3}>
               <form action={setUserRole} className="row"><input type="hidden" name="id" value={u.id} />
-                <select name="role" defaultValue={u.role} disabled={!owner}><option value="viewer">viewer</option><option value="reviewer">reviewer</option><option value="admin">admin</option><option value="owner">owner</option></select>
-                <select name="active" defaultValue={String(u.active)} disabled={!owner}><option value="true">active</option><option value="false">disabled</option></select>
+                <select key={String(u.role)} name="role" defaultValue={u.role} disabled={!owner}><option value="viewer">viewer</option><option value="reviewer">reviewer</option><option value="admin">admin</option><option value="owner">owner</option></select>
+                <select key={String(String(u.active))} name="active" defaultValue={String(u.active)} disabled={!owner}><option value="true">active</option><option value="false">disabled</option></select>
                 {owner && <button className="btn small">Save</button>}</form></td></tr>
           ))}
         </tbody></table>

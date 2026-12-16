@@ -55,14 +55,14 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           <form action={saveProject} className="stack">
             <input type="hidden" name="id" value={id} />
             <div className="form-grid">
-              <label className="field">Role<select name="role" defaultValue={String(p.role)} disabled={!admin}><option value="campaign_intake">Campaign intake</option><option value="test_intake">Test intake</option><option value="client_directory">Master Client Directory</option></select></label>
-              <label className="field">Environment<select name="environment" defaultValue={String(p.environment)} disabled={!admin}><option value="test">Test (synthetic clients, test codes)</option><option value="production">Production</option></select></label>
-              <label className="field">Agency<select name="agency" defaultValue={String(p.prefix ?? "")} disabled={!admin}><option value="">Not set</option>{ags.map((a) => <option key={a.code_prefix} value={a.code_prefix}>{a.code_prefix} - {a.name}</option>)}</select></label>
+              <label className="field">Role<select key={String(String(p.role))} name="role" defaultValue={String(p.role)} disabled={!admin}><option value="campaign_intake">Campaign intake</option><option value="test_intake">Test intake</option><option value="client_directory">Master Client Directory</option></select></label>
+              <label className="field">Environment<select key={String(String(p.environment))} name="environment" defaultValue={String(p.environment)} disabled={!admin}><option value="test">Test (synthetic clients, test codes)</option><option value="production">Production</option></select></label>
+              <label className="field">Agency<select key={String(String(p.prefix ?? ""))} name="agency" defaultValue={String(p.prefix ?? "")} disabled={!admin}><option value="">Not set</option>{ags.map((a) => <option key={a.code_prefix} value={a.code_prefix}>{a.code_prefix} - {a.name}</option>)}</select></label>
               <label className="field">Product / classification<input type="text" name="product_label" defaultValue={String(p.product_label ?? "")} placeholder="e.g. Direct Mail" /></label>
               <label className="field">Naming template (blank = global)<input type="text" name="naming_template" defaultValue={String(p.naming_template ?? "")} placeholder="{code} - {name} - {month}" /></label>
-              <label className="field">Product suffix<select name="suffix_enabled" defaultValue={String(p.suffix_enabled)}><option value="false">Off (default)</option><option value="true">On</option></select></label>
-              <label className="field">Suffix comes from<select name="suffix_field_role" defaultValue={String(p.suffix_field_role ?? "")}><option value="">-</option><option value="product">Product field</option></select></label>
-              <label className="field">Include in discovery<select name="discovery_enabled" defaultValue={String(p.discovery_enabled)}><option value="false">No</option><option value="true">Yes</option></select></label>
+              <label className="field">Product suffix<select key={String(String(p.suffix_enabled))} name="suffix_enabled" defaultValue={String(p.suffix_enabled)}><option value="false">Off (default)</option><option value="true">On</option></select></label>
+              <label className="field">Suffix comes from<select key={String(String(p.suffix_field_role ?? ""))} name="suffix_field_role" defaultValue={String(p.suffix_field_role ?? "")}><option value="">-</option><option value="product">Product field</option></select></label>
+              <label className="field">Include in discovery<select key={String(String(p.discovery_enabled))} name="discovery_enabled" defaultValue={String(p.discovery_enabled)}><option value="false">No</option><option value="true">Yes</option></select></label>
             </div>
             <label className="field">Eligibility rules (which tasks count as campaign submissions)
               <textarea name="eligibility" defaultValue={JSON.stringify(p.eligibility, null, 2)} rows={9} className="mono" />
@@ -111,7 +111,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                   <td colSpan={3}>
                     <form action={saveMapping} className="row">
                       <input type="hidden" name="id" value={id} /><input type="hidden" name="role" value={role} />
-                      <select name="field_gid" defaultValue={m?.field_gid ?? ""} style={{ maxWidth: 320 }}>
+                      <select key={String(m?.field_gid ?? "")} name="field_gid" defaultValue={m?.field_gid ?? ""} style={{ maxWidth: 320 }}>
                         <option value="">Not mapped</option>
                         {candidates.map((f) => <option key={f.field_gid} value={f.field_gid}>{f.name}{f.is_global ? " (global)" : ""} · {f.field_gid}</option>)}
                       </select>
