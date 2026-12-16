@@ -1,0 +1,470 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/auth";
+import { q, q1, tx } from "@/lib/db/pool";
+import { writeAudit } from "@/lib/db/audit";
+import { enqueue, retryJob } from "@/lib/db/queue";
+import { getSettings, setSetting, type AppSettings } from "@/lib/db/settings";
+import { addAlias, createClient, decideRegistration, renameClient, setClientStatus } from "@/lib/services/clients";
+import { buildCandidateGroups, cacheProjectFields, refreshWorkspaceCatalogue, startScan } from "@/lib/services/discovery";
+import { isNewClientOptionLabel } from "@/lib/naming";
+import { WRITE_MODES, type WriteMode } from "@/lib/env";
+
+const s = (fd: FormData, k: string) => {
+  const v = fd.get(k);
+  return typeof v === "string" ? v.trim() : "";
+};
+
+// ---------------------------------------------------------------- automation switches
+export async function setPaused(fd: FormData) {
+  const u = await requireUser("admin");
+  await setSetting("automation_paused", s(fd, "paused") === "true", u.id);
+  revalidatePath("/", "layout");
+}
+
+export async function setWriteMode(fd: FormData) {
+  const u = await requireUser("owner");
+  const mode = s(fd, "mode") as WriteMode;
+  if (!WRITE_MODES.includes(mode)) throw new Error("Invalid mode");
+  await setSetting("asana_write_mode", mode, u.id);
+  revalidatePath("/settings");
+}
+
+export async function saveSettingsJson(fd: FormData) {
+  const u = await requireUser("admin");
+  const key = s(fd, "key") as keyof AppSettings;
+  if (!["naming", "reconciliation", "dropdown_capacity", "notifications"].includes(key)) throw new Error("This setting cannot be edited here");
+  const current = (await getSettings())[key] as Record<string, unknown>;
+  const next: Record<string, unknown> = { ...current };
+  for (const [k, v] of fd.entries()) {
+    if (!k.startsWith("v.") || typeof v !== "string") continue;
+    const field = k.slice(2);
+    const before = current[field];
+    next[field] = typeof before === "number" ? Number(v) : typeof before === "boolean" ? v === "true" : Array.isArray(before) ? v.split(",").map((x) => x.trim()).filter(Boolean) : v;
+  }
+  if (key === "naming" && !String(next.task_template).includes("{code}")) throw new Error("The task template must include {code}");
+  if (key === "dropdown_capacity" && !(Number(next.warn_at) < Number(next.block_at) && Number(next.block_at) <= Number(next.limit))) throw new Error("Capacity thresholds must satisfy warn < block <= limit");
+  await setSetting(key, next, u.id);
+  revalidatePath("/settings");
+}
+
+export async function unlockProductionSequence(fd: FormData) {
+  const u = await requireUser("owner");
+  const id = s(fd, "id");
+  const seq = await q1<{ display_prefix: string }>("select display_prefix from code_sequences where id = $1 and environment = 'production'", [id]);
+  if (!seq) throw new Error("Sequence not found");
+  if (s(fd, "confirm") !== seq.display_prefix) throw new Error(`Type ${seq.display_prefix} to confirm`);
+  await q("update code_sequences set production_unlocked = true where id = $1", [id]);
+  await writeAudit({ actorType: "user", actorId: u.id, action: "sequence.unlocked", entityType: "code_sequence", entityId: id, after: { prefix: seq.display_prefix } });
+  revalidatePath("/settings");
+}
+
+export async function setUserRole(fd: FormData) {
+  const u = await requireUser("owner");
+  const id = s(fd, "id");
+  if (id === u.id) throw new Error("You cannot change your own role");
+  await q("update app_users set role = $2, active = $3 where id = $1", [id, s(fd, "role"), s(fd, "active") !== "false"]);
+  await writeAudit({ actorType: "user", actorId: u.id, action: "user.updated", entityType: "app_user", entityId: id, after: { role: s(fd, "role"), active: s(fd, "active") } });
+  revalidatePath("/settings");
+}
+
+export async function addUser(fd: FormData) {
+  const u = await requireUser("owner");
+  const id = s(fd, "id");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Paste the user's Supabase Auth user ID");
+  await q("insert into app_users (id, email, role) values ($1,$2,$3) on conflict (id) do update set email = excluded.email, role = excluded.role, active = true", [id, s(fd, "email"), s(fd, "role") || "viewer"]);
+  await writeAudit({ actorType: "user", actorId: u.id, action: "user.added", entityType: "app_user", entityId: id, after: { email: s(fd, "email"), role: s(fd, "role") } });
+  revalidatePath("/settings");
+}
+
+// ---------------------------------------------------------------- jobs
+export async function retryJobAction(fd: FormData) {
+  const u = await requireUser("admin");
+  await retryJob(Number(s(fd, "id")));
+  await writeAudit({ actorType: "user", actorId: u.id, action: "job.retry", entityType: "job", entityId: s(fd, "id") });
+  revalidatePath("/activity");
+}
+
+export async function reprocessTask(fd: FormData) {
+  const u = await requireUser("admin");
+  const gid = s(fd, "task");
+  if (!/^\d+$/.test(gid)) throw new Error("Enter a task GID");
+  await enqueue("process_task", `process_task:${gid}`, { taskGid: gid });
+  await writeAudit({ actorType: "user", actorId: u.id, action: "task.reprocess_requested", taskGid: gid });
+  revalidatePath("/activity");
+}
+
+export async function runReconcileNow() {
+  const u = await requireUser("admin");
+  await enqueue("reconcile", "reconcile");
+  await writeAudit({ actorType: "user", actorId: u.id, action: "reconcile.requested" });
+  revalidatePath("/");
+}
+
+// ---------------------------------------------------------------- projects
+export async function refreshCatalogue() {
+  const u = await requireUser("admin");
+  await refreshWorkspaceCatalogue(u.id);
+  revalidatePath("/projects");
+}
+
+export async function loadProjectFields(fd: FormData) {
+  await requireUser("admin");
+  await cacheProjectFields(s(fd, "project_gid"));
+  revalidatePath(`/projects/${s(fd, "id")}`);
+}
+
+export async function saveProject(fd: FormData) {
+  const u = await requireUser("admin");
+  const id = s(fd, "id");
+  const agency = s(fd, "agency") || null;
+  let eligibility: unknown;
+  try {
+    eligibility = JSON.parse(s(fd, "eligibility"));
+  } catch {
+    throw new Error("Eligibility rules must be valid JSON");
+  }
+  await tx(async (db) => {
+    const before = await q1("select agency_id, role, environment, product_label, naming_template, suffix_enabled, eligibility, discovery_enabled from asana_projects where id = $1", [id], db);
+    await q(
+      `update asana_projects set agency_id = (select id from agencies where code_prefix = $2), role = $3, environment = $4, product_label = nullif($5,''),
+              naming_template = nullif($6,''), suffix_enabled = $7, suffix_field_role = nullif($8,'')::field_role, eligibility = $9, discovery_enabled = $10,
+              config_validated_at = null, approved_at = case when automation_enabled then approved_at else null end
+        where id = $1`,
+      [id, agency, s(fd, "role"), s(fd, "environment"), s(fd, "product_label"), s(fd, "naming_template"), s(fd, "suffix_enabled") === "true", s(fd, "suffix_field_role"), JSON.stringify(eligibility), s(fd, "discovery_enabled") === "true"],
+      db,
+    );
+    await writeAudit({ actorType: "user", actorId: u.id, action: "project.updated", entityType: "asana_project", entityId: id, before, after: Object.fromEntries(fd.entries()) }, db);
+  });
+  revalidatePath(`/projects/${id}`);
+}
+
+export async function saveMapping(fd: FormData) {
+  const u = await requireUser("admin");
+  const id = s(fd, "id");
+  const role = s(fd, "role");
+  const gid = s(fd, "field_gid");
+  await tx(async (db) => {
+    if (!gid) {
+      await q("delete from asana_field_mappings where project_id = $1 and role = $2", [id, role], db);
+    } else {
+      const f = await q1<{ name: string; resource_subtype: string }>("select name, resource_subtype from asana_custom_fields where field_gid = $1", [gid], db);
+      let optionMap: Record<string, string> = {};
+      const raw = s(fd, "option_map");
+      if (raw) {
+        try {
+          optionMap = JSON.parse(raw);
+        } catch {
+          throw new Error("Option map must be valid JSON");
+        }
+      }
+      await q(
+        `insert into asana_field_mappings (project_id, role, field_gid, field_name, resource_subtype, option_map) values ($1,$2,$3,$4,$5,$6)
+         on conflict (project_id, role) do update set field_gid = excluded.field_gid, field_name = excluded.field_name, resource_subtype = excluded.resource_subtype, option_map = excluded.option_map`,
+        [id, role, gid, f?.name ?? null, f?.resource_subtype ?? null, JSON.stringify(optionMap)],
+        db,
+      );
+    }
+    await q("update asana_projects set config_validated_at = null where id = $1", [id], db);
+    await writeAudit({ actorType: "user", actorId: u.id, action: "project.mapping_saved", entityType: "asana_project", entityId: id, after: { role, gid } }, db);
+  });
+  revalidatePath(`/projects/${id}`);
+}
+
+const REQUIRED_INTAKE = ["client_selection", "client_code", "official_client_name", "campaign_month", "client_verification", "new_client_name"];
+const VERIFICATION_KEYS = ["pending_verification", "verified", "potential_duplicate", "automation_error"];
+
+export async function validateProject(fd: FormData) {
+  const u = await requireUser("admin");
+  const id = s(fd, "id");
+  const p = await q1<{ role: string; agency_id: string | null; environment: string; project_gid: string }>("select role, agency_id, environment, project_gid from asana_projects where id = $1", [id]);
+  if (!p) throw new Error("Project not found");
+  const maps = await q<{ role: string; field_gid: string; resource_subtype: string | null; option_map: Record<string, string> }>("select role, field_gid, resource_subtype, option_map from asana_field_mappings where project_id = $1", [id]);
+  const by = Object.fromEntries(maps.map((m) => [m.role, m]));
+  const problems: string[] = [];
+  if (p.role !== "client_directory") {
+    if (!p.agency_id) problems.push("Choose an agency");
+    for (const r of REQUIRED_INTAKE) if (!by[r]) problems.push(`Map the ${r.replace(/_/g, " ")} field`);
+    if (by.client_selection) {
+      const sf = await q1<{ agency_id: string; environment: string; new_client_option_gid: string | null }>("select agency_id, environment, new_client_option_gid from selection_fields where field_gid = $1", [by.client_selection.field_gid]);
+      if (!sf) problems.push("Register the client selection field under Settings > Selection dropdowns");
+      else {
+        if (sf.agency_id !== p.agency_id) problems.push("The selection field belongs to a different agency");
+        if (sf.environment !== p.environment) problems.push(`The selection field is a ${sf.environment} field but this project is ${p.environment}`);
+        if (!sf.new_client_option_gid) problems.push('The selection field has no "New Client / Not Listed" option recorded');
+      }
+    }
+    if (by.client_verification) for (const k of VERIFICATION_KEYS) if (!by.client_verification.option_map?.[k]) problems.push(`Client Verification option map is missing "${k}"`);
+    if (by.agency && p.agency_id) {
+      const prefix = (await q1<{ code_prefix: string }>("select code_prefix from agencies where id = $1", [p.agency_id]))!.code_prefix;
+      if (!by.agency.option_map?.[prefix]) problems.push(`Agency option map is missing ${prefix}`);
+    }
+    const types: Record<string, string> = { client_selection: "enum", client_code: "text", official_client_name: "text", campaign_month: "date", client_verification: "enum", agency: "enum", client_record: "reference" };
+    for (const [role, t] of Object.entries(types)) if (by[role]?.resource_subtype && by[role].resource_subtype !== t) problems.push(`${role} should be ${t} but is ${by[role].resource_subtype}`);
+  } else {
+    for (const r of ["directory_client_code", "directory_status", "directory_agency"]) if (!by[r]) problems.push(`Map the ${r.replace(/_/g, " ")} field`);
+  }
+  const ok = problems.length === 0;
+  await q("update asana_projects set config_validated_at = case when $2 then now() else null end where id = $1", [id, ok]);
+  await writeAudit({ actorType: "user", actorId: u.id, action: "project.validated", entityType: "asana_project", entityId: id, outcome: ok ? "ok" : "error", after: { problems } });
+  redirect(`/projects/${id}?${ok ? "validated=1" : `problems=${encodeURIComponent(JSON.stringify(problems))}`}`);
+}
+
+export async function approveProject(fd: FormData) {
+  const u = await requireUser("owner");
+  const id = s(fd, "id");
+  const row = await q1("update asana_projects set approved_by = $2, approved_at = now() where id = $1 and config_validated_at is not null returning id", [id, u.id]);
+  if (!row) throw new Error("Validate the configuration first");
+  await writeAudit({ actorType: "user", actorId: u.id, action: "project.approved", entityType: "asana_project", entityId: id });
+  revalidatePath(`/projects/${id}`);
+}
+
+export async function setAutomation(fd: FormData) {
+  const u = await requireUser("owner");
+  const id = s(fd, "id");
+  const on = s(fd, "on") === "true";
+  // Enabling stamps created_after so tasks that existed before are never auto-processed.
+  await q(
+    `update asana_projects set automation_enabled = $2,
+            eligibility = case when $2 and (eligibility->>'created_after') is null then jsonb_set(eligibility, '{created_after}', to_jsonb(now()::text)) else eligibility end
+      where id = $1`,
+    [id, on],
+  );
+  await writeAudit({ actorType: "user", actorId: u.id, action: on ? "project.automation_enabled" : "project.automation_disabled", entityType: "asana_project", entityId: id });
+  revalidatePath(`/projects/${id}`);
+  revalidatePath("/projects");
+}
+
+export async function registerSelectionField(fd: FormData) {
+  const u = await requireUser("admin");
+  const gid = s(fd, "field_gid");
+  const f = await q1<{ name: string; enum_options: { gid: string; name: string; enabled: boolean }[]; resource_subtype: string }>("select name, enum_options, resource_subtype from asana_custom_fields where field_gid = $1", [gid]);
+  if (!f) throw new Error("Load the field from a project first (Project > Load fields from Asana)");
+  if (f.resource_subtype !== "enum") throw new Error("Selection fields must be single-select");
+  const nc = f.enum_options.find((o) => isNewClientOptionLabel(o.name));
+  await q(
+    `insert into selection_fields (agency_id, environment, field_gid, field_name, new_client_option_gid)
+     select id, $2, $3, $4, $5 from agencies where code_prefix = $1
+     on conflict (field_gid) do update set field_name = excluded.field_name, new_client_option_gid = excluded.new_client_option_gid`,
+    [s(fd, "agency"), s(fd, "environment"), gid, f.name, nc?.gid ?? null],
+  );
+  await writeAudit({ actorType: "user", actorId: u.id, action: "selection_field.registered", entityType: "selection_field", entityId: gid, after: { agency: s(fd, "agency"), environment: s(fd, "environment") } });
+  revalidatePath("/settings");
+}
+
+// ---------------------------------------------------------------- discovery & candidate review
+export async function startScanAction(fd: FormData) {
+  const u = await requireUser("reviewer");
+  const id = await startScan({ projectGids: fd.getAll("projects").map(String), dateFrom: s(fd, "from"), dateTo: s(fd, "to"), includeCompleted: s(fd, "completed") !== "false" }, u.id);
+  redirect(`/discovery/${id}`);
+}
+
+export async function cancelScan(fd: FormData) {
+  await requireUser("reviewer");
+  await q("update discovery_scans set status = 'cancelled' where id = $1 and status in ('queued','running','paused')", [s(fd, "id")]);
+  revalidatePath(`/discovery/${s(fd, "id")}`);
+}
+
+export async function resumeScan(fd: FormData) {
+  await requireUser("reviewer");
+  await q("update discovery_scans set status = 'queued' where id = $1 and status in ('failed','cancelled','paused')", [s(fd, "id")]);
+  await enqueue("discovery_scan", `discovery_scan:${s(fd, "id")}`, { payload: { scanId: s(fd, "id") } });
+  revalidatePath(`/discovery/${s(fd, "id")}`);
+}
+
+export async function rebuildGroups(fd: FormData) {
+  await requireUser("reviewer");
+  await buildCandidateGroups(s(fd, "id"));
+  revalidatePath(`/discovery/${s(fd, "id")}`);
+}
+
+async function groupAudit(userId: string, action: string, groupId: string, after: unknown) {
+  await writeAudit({ actorType: "user", actorId: userId, action: `candidate.${action}`, entityType: "candidate_group", entityId: groupId, after });
+}
+
+export async function updateGroup(fd: FormData) {
+  const u = await requireUser("reviewer");
+  const id = s(fd, "id");
+  const op = s(fd, "op");
+  const scan = s(fd, "scan");
+  switch (op) {
+    case "approve":
+    case "reject":
+      await q("update candidate_groups set status = $2, proposed_name = coalesce(nullif($3,''), proposed_name), reviewed_by = $4, reviewed_at = now() where id = $1 and status in ('proposed','approved','rejected')", [id, op === "approve" ? "approved" : "rejected", s(fd, "name"), u.id]);
+      break;
+    case "reopen":
+      await q("update candidate_groups set status = 'proposed', reviewed_by = null, reviewed_at = null where id = $1 and status in ('approved','rejected')", [id]);
+      break;
+    case "rename":
+      await q("update candidate_groups set proposed_name = $2 where id = $1 and status <> 'registered'", [id, s(fd, "name")]);
+      break;
+    case "agency":
+      await q("update candidate_groups set proposed_agency_id = (select id from agencies where code_prefix = $2) where id = $1 and status <> 'registered'", [id, s(fd, "agency")]);
+      break;
+    case "alias":
+      await q("update candidate_groups set aliases = array(select distinct unnest(aliases || $2::text)) where id = $1", [id, s(fd, "alias")]);
+      break;
+    case "assign_existing": {
+      const rel = await q1<{ id: string }>("select id from client_relationships where client_code = $1", [s(fd, "code").toUpperCase()]);
+      if (!rel) throw new Error("No client with that code");
+      await q("update candidate_groups set matched_relationship_id = $2 where id = $1", [id, rel.id]);
+      break;
+    }
+    case "split": {
+      // Move one task out of the group into its own new proposal.
+      const taskId = s(fd, "member");
+      await tx(async (db) => {
+        const g = await q1<{ scan_id: string; proposed_agency_id: string | null }>("select scan_id, proposed_agency_id from candidate_groups where id = $1", [id], db);
+        const t = await q1<{ extracted: { name: string } }>("select extracted from discovery_tasks where id = $1", [taskId], db);
+        const ng = await q1<{ id: string }>("insert into candidate_groups (scan_id, proposed_name, proposed_agency_id, confidence, reasons) values ($1,$2,$3,100,'[{\"code\":\"split\",\"label\":\"Split out manually\",\"points\":0}]') returning id", [g!.scan_id, t!.extracted.name || "Unnamed", g!.proposed_agency_id], db);
+        await q("update candidate_group_members set group_id = $3 where group_id = $1 and discovery_task_id = $2", [id, taskId, ng!.id], db);
+      });
+      break;
+    }
+    case "merge": {
+      const others = s(fd, "others").split(",").map((x) => x.trim()).filter(Boolean);
+      await tx(async (db) => {
+        for (const prefix of others) {
+          // Accept the short group ids shown in the UI
+          const src = await q1<{ id: string; proposed_name: string; aliases: string[] }>(
+            "select id, proposed_name, aliases from candidate_groups where scan_id = $1 and id::text like $2 || '%' and status = 'proposed' and id <> $3",
+            [scan, prefix.toLowerCase(), id], db);
+          if (!src) continue;
+          const o = src.id;
+          await q("update candidate_group_members set group_id = $1 where group_id = $2", [id, o], db);
+          await q("update candidate_groups set aliases = array(select distinct unnest(aliases || $2::text[])) where id = $1", [id, [src.proposed_name, ...src.aliases]], db);
+          await q("update candidate_groups set status = 'merged', merged_into = $2 where id = $1", [o, id], db);
+        }
+      });
+      break;
+    }
+  }
+  await groupAudit(u.id, op, id, Object.fromEntries(fd.entries()));
+  revalidatePath(`/discovery/${scan}`);
+}
+
+export async function bulkApproveClean(fd: FormData) {
+  const u = await requireUser("reviewer");
+  const scan = s(fd, "scan");
+  if (s(fd, "confirm") !== "reviewed") throw new Error('Type "reviewed" to confirm you checked these groups');
+  const rows = await q<{ id: string }>(
+    `update candidate_groups set status = 'approved', reviewed_by = $2, reviewed_at = now()
+      where scan_id = $1 and status = 'proposed' and matched_relationship_id is null and coalesce(array_length(aliases,1),0) = 0 and confidence >= 90 and proposed_agency_id is not null
+      returning id`,
+    [scan, u.id],
+  );
+  await writeAudit({ actorType: "user", actorId: u.id, action: "candidate.bulk_approve", entityType: "discovery_scan", entityId: scan, after: { count: rows.length } });
+  revalidatePath(`/discovery/${scan}`);
+}
+
+/**
+ * Stage 4: turn approved groups into permanent clients. Owner only, production sequences must be
+ * unlocked, processed in small batches so it can be resumed. Historical tasks are linked in the
+ * registry only; Asana tasks are NOT renamed here.
+ */
+export async function registerApprovedGroups(fd: FormData) {
+  const u = await requireUser("owner");
+  const scan = s(fd, "scan");
+  const limit = Math.min(100, Number(s(fd, "limit") || 25));
+  const groups = await q<{ id: string; proposed_name: string; prefix: string | null; matched_relationship_id: string | null; website_domain: string | null; city: string | null; state: string | null; aliases: string[] }>(
+    `select g.id, g.proposed_name, a.code_prefix as prefix, g.matched_relationship_id, g.website_domain, g.city, g.state, g.aliases
+       from candidate_groups g left join agencies a on a.id = g.proposed_agency_id where g.scan_id = $1 and g.status = 'approved' order by g.proposed_name limit $2`,
+    [scan, limit],
+  );
+  for (const g of groups) {
+    await tx(async (db) => {
+      let relId = g.matched_relationship_id;
+      if (!relId) {
+        if (!g.prefix) throw new Error(`Group "${g.proposed_name}" has no agency`);
+        const rel = await createClient({ agencyPrefix: g.prefix, environment: "production", officialName: g.proposed_name, aliases: g.aliases, entity: { name: g.proposed_name, websiteDomain: g.website_domain, city: g.city, state: g.state } }, u.id, db);
+        relId = rel.id;
+      } else {
+        const ent = await q1<{ entity_id: string }>("select entity_id from client_relationships where id = $1", [relId], db);
+        for (const a of [g.proposed_name, ...g.aliases]) await q("insert into client_aliases (entity_id, relationship_id, alias, source) values ($1,$2,$3,'discovery') on conflict do nothing", [ent!.entity_id, relId, a], db);
+      }
+      await q(
+        `insert into campaign_jobs (task_gid, relationship_id, project_gids, original_name, current_name, campaign_month, source, link_confidence, linked_by, linked_at, asana_created_at)
+         select t.task_gid, $2, t.project_gids, t.task_name, t.task_name, nullif(t.extracted->>'campaignMonth','')::date, 'discovery', m.match_score, $3, now(), t.asana_created_at
+           from candidate_group_members m join discovery_tasks t on t.id = m.discovery_task_id where m.group_id = $1
+         on conflict (task_gid) do nothing`,
+        [g.id, relId, u.id],
+        db,
+      );
+      await q("update candidate_groups set status = 'registered', matched_relationship_id = $2 where id = $1", [g.id, relId], db);
+      await groupAudit(u.id, "registered", g.id, { relationshipId: relId });
+    });
+  }
+  revalidatePath(`/discovery/${scan}`);
+}
+
+// ---------------------------------------------------------------- review queue
+export async function decideRegistrationAction(fd: FormData) {
+  const u = await requireUser("reviewer");
+  const action = s(fd, "action");
+  const id = s(fd, "registration");
+  if (action === "create") await decideRegistration(id, { action: "create", officialName: s(fd, "name") }, u.id);
+  else if (action === "use_existing") {
+    const rel = await q1<{ id: string }>("select id from client_relationships where client_code = $1", [s(fd, "code").toUpperCase()]);
+    if (!rel) throw new Error("No client with that code");
+    await decideRegistration(id, { action: "use_existing", relationshipId: rel.id }, u.id);
+  } else await decideRegistration(id, { action: "reject", reason: s(fd, "reason") || "Rejected" }, u.id);
+  revalidatePath("/review");
+}
+
+export async function resolveReview(fd: FormData) {
+  const u = await requireUser("reviewer");
+  const id = s(fd, "id");
+  const status = s(fd, "status") === "rejected" ? "rejected" : "resolved";
+  const item = await q1<{ task_gid: string | null; kind: string }>("update review_items set status = $2, resolved_by = $3, resolved_at = now(), resolution = $4 where id = $1 and status = 'open' returning task_gid, kind", [id, status, u.id, JSON.stringify({ note: s(fd, "note") })]);
+  if (item?.task_gid && s(fd, "reprocess") === "true") await enqueue("process_task", `process_task:${item.task_gid}`, { taskGid: item.task_gid });
+  await writeAudit({ actorType: "user", actorId: u.id, action: "review.resolved", entityType: "review_item", entityId: id, after: { status, note: s(fd, "note") } });
+  revalidatePath("/review");
+}
+
+// ---------------------------------------------------------------- clients
+export async function clientAction(fd: FormData) {
+  const u = await requireUser("admin");
+  const id = s(fd, "id");
+  const op = s(fd, "op");
+  if (op === "rename") await renameClient(id, s(fd, "name"), u.id);
+  else if (op === "status") await setClientStatus(id, s(fd, "status") as "active" | "inactive" | "pending_verification", u.id);
+  else if (op === "alias") await addAlias(id, s(fd, "alias"), u.id);
+  else if (op === "resync") {
+    await enqueue("sync_directory", `sync_directory:${id}`, { payload: { relationshipId: id } });
+    await enqueue("sync_dropdown", `sync_dropdown:${id}`, { payload: { relationshipId: id } });
+  }
+  revalidatePath(`/clients/${id}`);
+}
+
+export async function createTestClient(fd: FormData) {
+  const u = await requireUser("admin");
+  const rel = await createClient({ agencyPrefix: s(fd, "agency"), environment: "test", officialName: s(fd, "name"), entity: { name: s(fd, "name"), websiteDomain: s(fd, "website") || null, city: s(fd, "city") || null, state: s(fd, "state") || null } }, u.id);
+  redirect(`/clients/${rel.id}`);
+}
+
+// ---------------------------------------------------------------- webhooks
+export async function registerWebhook(fd: FormData) {
+  const u = await requireUser("owner");
+  const id = s(fd, "id");
+  const p = await q1<{ project_gid: string; approved_at: string | null }>("select project_gid, approved_at from asana_projects where id = $1", [id]);
+  if (!p?.approved_at) throw new Error("Approve the project first");
+  const base = process.env.APP_BASE_URL;
+  if (!base?.startsWith("https://")) throw new Error("APP_BASE_URL must be an https URL");
+  const sub = await q1<{ id: string }>(
+    "insert into webhook_subscriptions (resource_gid) values ($1) on conflict (resource_gid) do update set secret = null, active = false returning id",
+    [p.project_gid],
+  );
+  const { buildAsanaClient } = await import("@/lib/automation/runner");
+  const { PROJECT_WEBHOOK_FILTERS } = await import("@/lib/automation/webhook");
+  const { client } = await buildAsanaClient();
+  // Asana performs the handshake against our endpoint before this call returns.
+  const res = await client.request<{ gid: string }>("POST", "/webhooks", {
+    body: { resource: p.project_gid, target: `${base}/api/asana/webhook/${sub!.id}`, filters: PROJECT_WEBHOOK_FILTERS },
+    target: { projectGids: [p.project_gid], purpose: "register webhook" },
+  });
+  await q("update webhook_subscriptions set webhook_gid = $2 where id = $1", [sub!.id, res.data.gid]);
+  await writeAudit({ actorType: "user", actorId: u.id, action: "webhook.registered", entityType: "asana_project", entityId: id, after: { webhookGid: res.data.gid } });
+  revalidatePath(`/projects/${id}`);
+}
