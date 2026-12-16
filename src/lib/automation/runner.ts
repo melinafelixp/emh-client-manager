@@ -191,8 +191,9 @@ export async function syncDropdown(relationshipId: string, client: AsanaClient) 
 // ---------------------------------------------------------------------------
 // Directory sync (one Master Client Directory task per relationship)
 // ---------------------------------------------------------------------------
-async function directoryConfig() {
-  const [cfg] = (await q<{ id: string }>("select id from asana_projects where role = 'client_directory' and approved_at is not null limit 1"));
+/** Test clients sync to a test directory project, production clients to the production one. Never mixed. */
+async function directoryConfig(environment: string) {
+  const [cfg] = (await q<{ id: string }>("select id from asana_projects where role = 'client_directory' and environment = $1 and approved_at is not null limit 1", [environment]));
   if (!cfg) return null;
   const [full] = await loadProjectConfigs(getPool(), (await q<{ project_gid: string }>("select project_gid from asana_projects where id = $1", [cfg.id])).map((r) => r.project_gid));
   const maps = await q<{ role: string; field_gid: string; option_map: Record<string, string> }>("select role, field_gid, option_map from asana_field_mappings where project_id = $1", [cfg.id]);
@@ -202,8 +203,10 @@ async function directoryConfig() {
 const STATUS_KEY = { pending_verification: "pending_verification", active: "active", inactive: "inactive" } as const;
 
 export async function syncDirectory(relationshipId: string, client: AsanaClient) {
-  const dir = await directoryConfig();
-  if (!dir) return { skipped: "No approved directory project configured" };
+  const env = await q1<{ environment: string }>("select environment from client_relationships where id = $1", [relationshipId]);
+  if (!env) throw new Error(`Client ${relationshipId} not found`);
+  const dir = await directoryConfig(env.environment);
+  if (!dir) return { skipped: `No approved ${env.environment} directory project configured` };
   const r = await q1<{ id: string; code: string; name: string; status: keyof typeof STATUS_KEY; prefix: string; date_added: string; website: string | null; street: string | null; city: string | null; state: string | null; sales_rep: string | null; aliases: string | null; task_gid: string | null; last_pushed_hash: string | null; snapshot: Record<string, string | null> | null }>(
     `select r.id, r.client_code as code, r.official_name as name, r.status, a.code_prefix as prefix, to_char(r.date_added, 'YYYY-MM-DD') as date_added,
             e.website_domain as website, e.street, e.city, e.state, r.sales_rep_asana_gid as sales_rep,
@@ -301,15 +304,16 @@ export async function reconcileAll(client: AsanaClient) {
        from client_relationships r left join asana_directory_records d on d.relationship_id = r.id left join dropdown_options o on o.relationship_id = r.id`);
   const repo = new PgAutomationRepo();
   const diffs = [];
-  const dir = await directoryConfig();
-  if (dir) {
+  for (const environment of ["test", "production"]) {
+    const dir = await directoryConfig(environment);
+    if (!dir) continue;
     const tasks: DirectoryTask[] = [];
     const codeGid = dir.maps.directory_client_code?.field_gid;
     const statusGid = dir.maps.directory_status?.field_gid;
     for await (const { item } of client.paginate<AsanaTask>(`/projects/${dir.projectGid}/tasks`, { opt_fields: "name,custom_fields.text_value,custom_fields.enum_value.name" })) {
       tasks.push({ gid: item.gid, name: item.name, values: { client_code: item.custom_fields?.find((c) => c.gid === codeGid)?.text_value ?? null, status: item.custom_fields?.find((c) => c.gid === statusGid)?.enum_value?.name ?? null } });
     }
-    diffs.push(...diffDirectory(db, tasks));
+    diffs.push(...diffDirectory(db.filter((c) => c.environment === environment), tasks));
   }
   const fields = await q<{ id: string; field_gid: string; agency_id: string; environment: string }>("select id, field_gid, agency_id, environment from selection_fields");
   for (const f of fields) {
