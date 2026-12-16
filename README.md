@@ -2,10 +2,10 @@
 
 Centralized client identity and Asana automation for Elevate Media House (EMH) and Dealer Media House (DMH).
 
-- Permanent, agency-specific client codes (`DH-00001`, `DN-00001`, `DD-00001`, `DE-00001`, `DG-00001`, `EH-00001`), allocated transactionally and never reused.
+- Permanent, agency-specific client codes (`DH-001`, `DN-001`, `DD-001`, `DE-001`, `DG-001`, `EH-001`), allocated transactionally and never reused.
 - A registry of businesses, agency relationships and aliases, mirrored to the Asana **Master Client Directory** and the per-agency **Client Selection** dropdowns.
 - Read-only historical discovery with explainable duplicate detection and a review workflow.
-- Background processing of new intake tasks: fill client fields, link the directory record, rename to `DH-00001 - Horne Kia - January 2027`, and route anything uncertain to a person.
+- Background processing of new intake tasks: fill client fields, link the directory record, rename to `DH-001 - Horne Kia - January 2027`, and route anything uncertain to a person.
 
 Asana stays the team-facing system. Existing projects, forms, rules and workflows are not replaced.
 

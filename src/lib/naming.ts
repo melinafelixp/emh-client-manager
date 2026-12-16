@@ -1,20 +1,20 @@
 /**
  * Naming conventions. All templates are configurable in Settings; these are the defaults.
- *   Task:     {code} - {name} - {month}      e.g. "DH-00001 - Horne Kia - January 2027"
- *   Dropdown: {code} - {name}                e.g. "DH-00001 - Horne Kia"
+ *   Task:     {code} - {name} - {month}      e.g. "DH-001 - Horne Kia - January 2027"
+ *   Dropdown: {code} - {name}                e.g. "DH-001 - Horne Kia"
  */
 
 export const DEFAULT_TASK_TEMPLATE = "{code} - {name} - {month}";
 export const DEFAULT_DROPDOWN_TEMPLATE = "{code} - {name}";
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-export function formatClientCode(prefix: string, n: number, padWidth = 5): string {
+export function formatClientCode(prefix: string, n: number, padWidth = 3): string {
   if (!/^T?[A-Z]{2}$/.test(prefix)) throw new Error(`Invalid code prefix ${prefix}`);
   if (!Number.isInteger(n) || n < 1) throw new Error(`Invalid code number ${n}`);
   return `${prefix}-${String(n).padStart(padWidth, "0")}`;
 }
 
-export const CLIENT_CODE_PATTERN = /^T?[A-Z]{2}-\d{4,8}$/;
+export const CLIENT_CODE_PATTERN = /^T?[A-Z]{2}-\d{3,}$/;
 
 /** Campaign month from an Asana date value (YYYY-MM-DD). Uses the date literally, never time zones. */
 export function formatCampaignMonth(dateValue: string | null | undefined): string | null {
@@ -64,7 +64,7 @@ export function buildDropdownLabel(code: string, name: string, template = DEFAUL
 
 /** Display only. Never used as an identifier; the enum option GID is the key. */
 export function parseDropdownLabel(label: string): { code: string; name: string } | null {
-  const m = /^(T?[A-Z]{2}-\d{4,8})\s+-\s+(.+)$/.exec(label.trim());
+  const m = /^(T?[A-Z]{2}-\d{3,})\s+-\s+(.+)$/.exec(label.trim());
   return m ? { code: m[1], name: m[2] } : null;
 }
 

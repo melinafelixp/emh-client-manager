@@ -62,7 +62,7 @@
 | Physical business | `business_entities` | Dealership, dealer group, manufacturer, association, Tier 1/2, non-automotive. `parent_entity_id` links a location to its dealer group. Locations are never merged because they share a group. |
 | Agency relationship | `client_relationships` | One per business per agency per environment (`unique(entity_id, agency_id, environment)`). Holds the permanent code. Same store with DMH and Epsilon = one entity, two codes. |
 | Aliases | `client_aliases` | Unique per business on the normalized alias. Former names are added automatically on rename. |
-| Code sequences | `code_sequences` | One per agency per environment. Test sequences use `T` prefixes (`TDH-00001`). Production sequences start **locked**. A trigger stops sequences moving backwards. |
+| Code sequences | `code_sequences` | One per agency per environment. Test sequences use `T` prefixes (`TDH-001`). Production sequences start **locked**. A trigger stops sequences moving backwards. |
 | Directory mapping | `asana_directory_records` | Relationship → directory task GID, plus the last values pushed (for conflict detection). |
 | Project configuration | `asana_projects`, `asana_field_mappings` | Per project: agency, environment, product label, naming, eligibility rules, field GIDs by role, enum option maps. A check constraint prevents enabling automation on an unvalidated or unapproved project. |
 | Dropdowns | `selection_fields`, `dropdown_options` | Field GID per agency/environment, the New Client option GID, and one enum option GID per relationship. |

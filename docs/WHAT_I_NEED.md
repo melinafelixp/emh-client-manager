@@ -20,7 +20,7 @@
 
 ## Decisions I need
 
-1. **Approve the code format**: `DH-00001` (5 digits, per-agency sequences, `T` prefix for test codes). Production sequences stay locked until you unlock them in Settings.
+1. **Approve the code format**: `DH-001` (5 digits, per-agency sequences, `T` prefix for test codes). Production sequences stay locked until you unlock them in Settings.
 2. **Dropdown capacity plan** for agencies that may exceed ~450 clients in total (active plus inactive): split dropdowns by alphabet or region, or another approach.
 3. **Who gets which role** (viewer, reviewer, admin, owner).
 4. **Where alerts go**: a Slack or Teams incoming webhook URL.

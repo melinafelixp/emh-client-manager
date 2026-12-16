@@ -33,13 +33,13 @@ describe("code allocation", () => {
     const results = await Promise.all(Array.from({ length: 50 }, (_, i) => createClient({ agencyPrefix: "DH", environment: "test", officialName: `Dealer ${i}`, entity: { name: `Dealer ${i}` } }, USER)));
     const codes = results.map((r) => r.client_code).sort();
     expect(new Set(codes).size).toBe(50);
-    expect(codes[0]).toBe("TDH-00001");
-    expect(codes[49]).toBe("TDH-00050");
+    expect(codes[0]).toBe("TDH-001");
+    expect(codes[49]).toBe("TDH-050");
   });
 
   it("keeps independent sequences per agency", async () => {
     const r = await createClient({ agencyPrefix: "DN", environment: "test", officialName: "Noble Client", entity: { name: "Noble Client" } }, USER);
-    expect(r.client_code).toBe("TDN-00001");
+    expect(r.client_code).toBe("TDN-001");
   });
 
   it("returns the existing relationship instead of a second code for the same business and agency", async () => {
@@ -70,7 +70,7 @@ describe("code allocation", () => {
 
   it("makes codes permanent: no edits, no deletes, no sequence rewind", async () => {
     const r = await q1<{ id: string }>("select id from client_relationships limit 1");
-    await expect(q("update client_relationships set client_code = 'TDH-99999' where id = $1", [r!.id])).rejects.toThrow(/permanent/);
+    await expect(q("update client_relationships set client_code = 'TDH-999999' where id = $1", [r!.id])).rejects.toThrow(/permanent/);
     await expect(q("delete from client_relationships where id = $1", [r!.id])).rejects.toThrow(/cannot be deleted/);
     await expect(q("update code_sequences set next_value = 1 where display_prefix = 'TDH'")).rejects.toThrow(/backwards/);
   });
@@ -128,5 +128,13 @@ describe("queue", () => {
     const ids = batches.flat().filter((j) => j.dedupe_key.startsWith("claim-test")).map((j) => j.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.length).toBe(30);
+  });
+});
+
+describe("code width", () => {
+  it("does not truncate numbers above 999", async () => {
+    await pool.query("update code_sequences set next_value = 1000 where display_prefix = 'TEH'");
+    const r = await createClient({ agencyPrefix: "EH", environment: "test", officialName: "Thousandth", entity: { name: "Thousandth", kind: "business" } }, USER);
+    expect(r.client_code).toBe("TEH-1000");
   });
 });

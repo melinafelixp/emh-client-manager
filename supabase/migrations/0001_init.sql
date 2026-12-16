@@ -103,7 +103,7 @@ create table code_sequences (
   agency_id uuid not null references agencies(id),
   environment env_kind not null,
   display_prefix text not null unique,
-  pad_width int not null default 5 check (pad_width between 4 and 8),
+  pad_width int not null default 3 check (pad_width between 3 and 8),
   next_value bigint not null default 1 check (next_value >= 1),
   production_unlocked boolean not null default false, -- production codes are blocked until approved
   updated_at timestamptz not null default now(),
@@ -274,7 +274,7 @@ begin
 
   insert into client_relationships (entity_id, agency_id, environment, code_number, client_code, official_name, status, created_by)
   values (p_entity_id, v_agency.id, p_environment, v_number,
-          v_seq.display_prefix || '-' || lpad(v_number::text, v_seq.pad_width, '0'),
+          v_seq.display_prefix || '-' || lpad(v_number::text, greatest(v_seq.pad_width, length(v_number::text)), '0'),
           p_official_name, p_status, p_created_by)
   returning * into v_rel;
 

@@ -18,9 +18,9 @@ describe("existing client", () => {
     const out = await run();
     expect(out.kind).toBe("updated");
     const t = (await asana.getTask("t1"))!;
-    expect(t.name).toBe("TDH-00001 - Horne Kia - January 2027");
+    expect(t.name).toBe("TDH-001 - Horne Kia - January 2027");
     const val = (g: string) => t.custom_fields!.find((c) => c.gid === g)!;
-    expect(val(F.code).text_value).toBe("TDH-00001");
+    expect(val(F.code).text_value).toBe("TDH-001");
     expect(val(F.official).text_value).toBe("Horne Kia");
     expect(val(F.agency).enum_value?.gid).toBe(OPT.agencyDH);
     expect(val(F.verification).enum_value?.gid).toBe(OPT.verified);
@@ -32,7 +32,7 @@ describe("existing client", () => {
   it("uses the campaign month, not the creation date", async () => {
     asana.add(makeTask({ month: "2027-03-01", createdAt: "2026-12-01T00:00:00Z" }));
     await run();
-    expect((await asana.getTask("t1"))!.name).toBe("TDH-00001 - Horne Kia - March 2027");
+    expect((await asana.getTask("t1"))!.name).toBe("TDH-001 - Horne Kia - March 2027");
   });
 
   it("is idempotent: retrying an already processed task writes nothing", async () => {
@@ -58,7 +58,7 @@ describe("existing client", () => {
     const t = asana.tasks.get("t1")!;
     t.custom_fields!.find((c) => c.gid === F.month)!.date_value = { date: "2027-02-01", date_time: null };
     await run();
-    expect(asana.updates[1].data).toEqual({ name: "TDH-00001 - Horne Kia - February 2027" });
+    expect(asana.updates[1].data).toEqual({ name: "TDH-001 - Horne Kia - February 2027" });
   });
 
   it("does nothing while automation is paused", async () => {
@@ -139,7 +139,7 @@ describe("problem selections", () => {
     repo.relationships[1].status = "active";
     asana.add(makeTask({ selection: OPT.hondaInactive }));
     expect((await run()).kind).toBe("updated");
-    expect(asana.tasks.get("t1")!.name).toBe("TDH-00002 - Horne Honda - January 2027");
+    expect(asana.tasks.get("t1")!.name).toBe("TDH-002 - Horne Honda - January 2027");
   });
 
   it("renames future jobs after a client name change", async () => {
@@ -147,7 +147,7 @@ describe("problem selections", () => {
     await run();
     repo.relationships[0].officialName = "Horne Kia of Avondale";
     expect((await run()).kind).toBe("updated");
-    expect(asana.tasks.get("t1")!.name).toBe("TDH-00001 - Horne Kia of Avondale - January 2027");
+    expect(asana.tasks.get("t1")!.name).toBe("TDH-001 - Horne Kia of Avondale - January 2027");
   });
 
   it("propagates Asana rate-limit errors so the queue retries later", async () => {
@@ -189,7 +189,7 @@ describe("new clients", () => {
     expect((await run()).kind).toBe("updated");
     const t = asana.tasks.get("t1")!;
     expect(t.custom_fields!.find((c) => c.gid === F.selection)!.enum_value!.gid).toBe(OPT.horne);
-    expect(t.name).toBe("TDH-00001 - Horne Kia - January 2027");
+    expect(t.name).toBe("TDH-001 - Horne Kia - January 2027");
   });
 
   it("does not merge similarly named but different clients", async () => {
@@ -200,14 +200,14 @@ describe("new clients", () => {
   it("after approval, replaces New Client with the new option and renames", async () => {
     asana.add(makeTask({ selection: OPT.newClient, newClient: { name: "Sunrise Toyota" } }));
     await run();
-    repo.relationships.push({ id: "r9", entityId: "e9", code: "TDH-00009", officialName: "Sunrise Toyota", status: "active", agencyPrefix: "DH", environment: "test", directoryTaskGid: "dir-9", optionGid: null });
+    repo.relationships.push({ id: "r9", entityId: "e9", code: "TDH-009", officialName: "Sunrise Toyota", status: "active", agencyPrefix: "DH", environment: "test", directoryTaskGid: "dir-9", optionGid: null });
     repo.registeredTaskRel.set("t1", "r9");
     expect((await run()).kind).toBe("waiting"); // option not created yet
     repo.relationships.at(-1)!.optionGid = "o-sunrise";
     expect((await run()).kind).toBe("updated");
     const t = asana.tasks.get("t1")!;
     expect(t.custom_fields!.find((c) => c.gid === F.selection)!.enum_value!.gid).toBe("o-sunrise");
-    expect(t.name).toBe("TDH-00009 - Sunrise Toyota - January 2027");
+    expect(t.name).toBe("TDH-009 - Sunrise Toyota - January 2027");
   });
 
   it("reports a missing new client name", async () => {

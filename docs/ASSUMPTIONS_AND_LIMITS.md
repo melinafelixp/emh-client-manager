@@ -27,7 +27,7 @@ Checked against the official Asana developer documentation on 2026-12-16. Items 
 5. Campaign tasks are top-level tasks created by forms. Subtasks and tasks created before a project's automation was switched on are never processed.
 6. The New Client / Not Listed option exists on each selection field and is never renamed.
 7. A client code is per agency relationship, so the same dealership through DMH and Epsilon has two codes linked to one business record.
-8. Test codes use a separate `T` prefix (`TDH-00001`) and sequence, so they never consume production numbers.
+8. Test codes use a separate `T` prefix (`TDH-001`) and sequence, so they never consume production numbers.
 9. Historical tasks are linked to clients in the registry only. Renaming them in Asana is a separate, explicitly approved migration (tables are in place; the operation is not built yet).
 10. Hosting: Vercel (Next.js) + Supabase (Postgres and Auth), in new projects separate from your other production apps.
 

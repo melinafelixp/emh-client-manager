@@ -14,7 +14,7 @@ describe("cleanClientName", () => {
     ["Hot Springs Ford", "Hot Springs Ford"],
     ["Kia of Hot Springs", "Kia of Hot Springs"],
     ["Direct Auto Sales", "Direct Auto Sales"],
-    ["DH-00001 - Horne Kia - January 2027", "Horne Kia"],
+    ["DH-001 - Horne Kia - January 2027", "Horne Kia"],
   ])("%s -> %s", (raw, expected) => {
     const r = cleanClientName(raw.replace(/^DH-\d+ - /, ""));
     expect(r.cleaned).toBe(expected);
@@ -84,8 +84,8 @@ describe("clusterIdentities", () => {
     expect(relatedGroupPairs(groups).filter((p) => !p.conflicts.length)).toHaveLength(0);
   });
   it("matches a group to an existing directory client", () => {
-    const groups = clusterIdentities([{ ref: 1, signal: { name: "Horn Kia" } }], [{ relationshipId: "r1", code: "DH-00001", signal: { name: "Horne Kia" } }]);
-    expect(groups[0].existingMatch?.code).toBe("DH-00001");
+    const groups = clusterIdentities([{ ref: 1, signal: { name: "Horn Kia" } }], [{ relationshipId: "r1", code: "DH-001", signal: { name: "Horne Kia" } }]);
+    expect(groups[0].existingMatch?.code).toBe("DH-001");
   });
 });
 

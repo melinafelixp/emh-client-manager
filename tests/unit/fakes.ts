@@ -27,7 +27,7 @@ export function projectConfig(over: Partial<ProjectConfig> = {}): ProjectConfig 
 }
 
 const enumNames: Record<string, string> = {
-  [OPT.newClient]: "New Client / Not Listed", [OPT.horne]: "TDH-00001 - Horne Kia", [OPT.hondaInactive]: "TDH-00002 - Horne Honda", [OPT.unmapped]: "Mystery Option",
+  [OPT.newClient]: "New Client / Not Listed", [OPT.horne]: "TDH-001 - Horne Kia", [OPT.hondaInactive]: "TDH-002 - Horne Honda", [OPT.unmapped]: "Mystery Option",
   [OPT.agencyDH]: "Dealer Media House", [OPT.verified]: "Verified", [OPT.pending]: "Pending Verification", [OPT.dup]: "Potential Duplicate", [OPT.error]: "Automation Error",
 };
 
@@ -89,8 +89,8 @@ export class FakeRepo implements AutomationRepo {
   paused = false;
   configs: ProjectConfig[] = [projectConfig()];
   relationships: RelationshipView[] = [
-    { id: "r1", entityId: "e1", code: "TDH-00001", officialName: "Horne Kia", status: "active", agencyPrefix: "DH", environment: "test", directoryTaskGid: "dir-1", optionGid: OPT.horne },
-    { id: "r2", entityId: "e2", code: "TDH-00002", officialName: "Horne Honda", status: "inactive", agencyPrefix: "DH", environment: "test", directoryTaskGid: "dir-2", optionGid: OPT.hondaInactive },
+    { id: "r1", entityId: "e1", code: "TDH-001", officialName: "Horne Kia", status: "active", agencyPrefix: "DH", environment: "test", directoryTaskGid: "dir-1", optionGid: OPT.horne },
+    { id: "r2", entityId: "e2", code: "TDH-002", officialName: "Horne Honda", status: "inactive", agencyPrefix: "DH", environment: "test", directoryTaskGid: "dir-2", optionGid: OPT.hondaInactive },
   ];
   signals: Record<string, ClientSignal> = { r1: { name: "Horne Kia", domain: "hornekia.com", city: "Phoenix", state: "AZ" }, r2: { name: "Horne Honda", city: "Phoenix", state: "AZ" } };
   registrations: { id: string; key: string; tasks: string[]; name: string }[] = [];

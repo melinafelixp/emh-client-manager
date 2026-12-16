@@ -45,7 +45,7 @@ export default async function Clients({ searchParams }: { searchParams: Promise<
       {can(user, "admin") && (
         <div className="card" style={{ marginTop: 16 }}>
           <h2>Create a synthetic test client</h2>
-          <p className="muted small">Uses the separate test sequence (TDH-00001, TDN-00001 and so on) and never consumes production codes.</p>
+          <p className="muted small">Uses the separate test sequence (TDH-001, TDN-001 and so on) and never consumes production codes.</p>
           <form action={createTestClient} className="form-grid">
             <label className="field">Agency<select name="agency">{ags.map((a) => <option key={a.code_prefix} value={a.code_prefix}>{a.code_prefix} - {a.name}</option>)}</select></label>
             <label className="field">Name<input type="text" name="name" required placeholder="Example Kia" /></label>
