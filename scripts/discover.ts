@@ -15,9 +15,10 @@ loadEnv();
 async function main() {
   const { AsanaClient } = await import("../src/lib/asana/client");
   const { discoverWorkspace, renderReportMarkdown } = await import("../src/lib/asana/discovery");
-  const token = process.env.ASANA_ACCESS_TOKEN;
-  if (!token) throw new Error("Set ASANA_ACCESS_TOKEN in .env.local");
-  const client = new AsanaClient({ token, writeMode: "off" });
+  const token = process.env.ASANA_ACCESS_TOKEN ?? "";
+  const authViaProxy = process.env.ASANA_AUTH_VIA_PROXY === "true";
+  if (!token && !authViaProxy) throw new Error("Set ASANA_ACCESS_TOKEN in .env.local");
+  const client = new AsanaClient({ token, authViaProxy, writeMode: "off" });
   const report = await discoverWorkspace(client, {
     workspaceGid: process.env.ASANA_WORKSPACE_GID || undefined,
     onProgress: (m) => console.log(`  ${m}`),

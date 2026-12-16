@@ -49,6 +49,8 @@ export interface WriteTarget {
 
 export interface AsanaClientOptions {
   token: string;
+  /** When an outbound proxy injects the Authorization header itself (credential never in this process). */
+  authViaProxy?: boolean;
   writeMode?: WriteMode;
   /** Project GIDs that writes may touch. Ignored in `off` mode. */
   writableProjectGids?: Iterable<string>;
@@ -81,6 +83,7 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 export class AsanaClient {
   readonly writeMode: WriteMode;
   private readonly token: string;
+  private readonly authViaProxy: boolean;
   private readonly fetchImpl: typeof fetch;
   private readonly maxRetries: number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -93,8 +96,9 @@ export class AsanaClient {
   requestCount = 0;
 
   constructor(opts: AsanaClientOptions) {
-    if (!opts.token) throw new Error("Asana token is required");
+    if (!opts.token && !opts.authViaProxy) throw new Error("Asana token is required");
     this.token = opts.token;
+    this.authViaProxy = opts.authViaProxy ?? false;
     this.writeMode = opts.writeMode ?? "off";
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.maxRetries = opts.maxRetries ?? 6;
@@ -150,7 +154,7 @@ export class AsanaClient {
         res = await this.fetchImpl(url, {
           method,
           headers: {
-            Authorization: `Bearer ${this.token}`,
+            ...(this.authViaProxy ? {} : { Authorization: `Bearer ${this.token}` }),
             Accept: "application/json",
             ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
           },
